@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
   AlertOctagon,
@@ -54,6 +54,8 @@ function playAlertChime() {
 }
 
 export function App() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [user, setUser] = useState<UserInfo | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [loginUser, setLoginUser] = useState("");
@@ -492,9 +494,27 @@ export function App() {
                 <strong style={{ color: "#ff77b3" }}>Human decision required</strong> — Critical
                 cross-source chain detected. Automated detectors never execute containment actions.
               </div>
-              <NavLink to="/incidents" className="btn btn-critical">
-                Review Evidence &amp; Propose
-              </NavLink>
+              <button
+                type="button"
+                className="btn btn-critical"
+                data-testid="btn-banner-review-propose"
+                onClick={() => {
+                  if (location.pathname !== "/incidents") {
+                    navigate("/incidents#proposal-section");
+                  } else {
+                    const el = document.getElementById("proposal-section");
+                    if (el) {
+                      el.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }
+                  }
+                }}
+              >
+                {user.role === "analyst"
+                  ? location.pathname === "/incidents"
+                    ? "Jump to Proposal Form ↓"
+                    : "Review Evidence & Propose"
+                  : "Inspect Case & Evidence"}
+              </button>
             </div>
           )}
 

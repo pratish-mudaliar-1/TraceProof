@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArchiveRestore, RefreshCw, ShieldAlert } from "lucide-react";
+import { ArchiveRestore, RefreshCw, ShieldAlert, X } from "lucide-react";
 import { api, formatUtcAndIst } from "../api";
 import type { RunSnapshot, UserInfo } from "../types";
 
@@ -13,11 +13,14 @@ interface EvidencePageProps {
 export function EvidencePage({ snapshot, user, showIst, onRefresh }: EvidencePageProps) {
   const [selectedPacketId, setSelectedPacketId] = useState<number | null>(null);
   const [packetDetail, setPacketDetail] = useState<Record<string, unknown> | null>(null);
+  const [loadingPacket, setLoadingPacket] = useState(false);
   const [reverifyRes, setReverifyRes] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const inspectPacket = async (pid: number) => {
     setSelectedPacketId(pid);
+    setPacketDetail(null);
+    setLoadingPacket(true);
     setReverifyRes(null);
     setError(null);
     try {
@@ -25,7 +28,15 @@ export function EvidencePage({ snapshot, user, showIst, onRefresh }: EvidencePag
       setPacketDetail(detail);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load packet");
+    } finally {
+      setLoadingPacket(false);
     }
+  };
+
+  const closeInspector = () => {
+    setSelectedPacketId(null);
+    setPacketDetail(null);
+    setReverifyRes(null);
   };
 
   const handleReverify = async (pid: number) => {
@@ -49,6 +60,7 @@ export function EvidencePage({ snapshot, user, showIst, onRefresh }: EvidencePag
   };
 
   const unretrievedArchive = snapshot.archive_copies.some((a) => a.retrieved === 0);
+  const pktObj = packetDetail?.packet as Record<string, unknown> | undefined;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -149,7 +161,12 @@ export function EvidencePage({ snapshot, user, showIst, onRefresh }: EvidencePag
                   <td className="mono">{p.sig_bytes}</td>
                   <td>{p.reason}</td>
                   <td>
-                    <button type="button" className="btn" onClick={() => inspectPacket(p.id)}>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => inspectPacket(p.id)}
+                      data-testid={`btn-inspect-packet-${p.id}`}
+                    >
                       Inspect
                     </button>
                   </td>
@@ -160,62 +177,134 @@ export function EvidencePage({ snapshot, user, showIst, onRefresh }: EvidencePag
         </div>
       </section>
 
-      {/* Packet Detail Inspector */}
-      {packetDetail && (
-        <section className="panel">
-          <div className="panel-header">
-            <h2 className="panel-title">Packet #{String((packetDetail.packet as Record<string, unknown>).id)} Cryptographic Detail</h2>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => handleReverify(Number((packetDetail.packet as Record<string, unknown>).id))}
-            >
-              <RefreshCw size={13} /> Reverify ML-DSA-65 Signature
-            </button>
-          </div>
-          {reverifyRes && (
-            <div
-              style={{
-                padding: 8,
-                marginBottom: 8,
-                borderRadius: 6,
-                background: reverifyRes.signature_valid ? "rgba(31,181,156,0.12)" : "rgba(237,27,118,0.12)",
-                border: `1px solid ${reverifyRes.signature_valid ? "var(--verified)" : "var(--critical)"}`,
-              }}
-            >
-              Reverify Result: <strong>{reverifyRes.signature_valid ? "VALID" : "INVALID"}</strong> •{" "}
-              {String(reverifyRes.reason)} ({String(reverifyRes.signature_bytes)}B)
+      {/* Immediate Slide-Over Packet Cryptographic Detail Drawer */}
+      {selectedPacketId !== null && (
+        <div
+          className="drawer-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Packet #${selectedPacketId} Cryptographic Detail`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeInspector();
+          }}
+        >
+          <div
+            className="drawer-panel"
+            style={{ width: "min(560px, 96vw)" }}
+            data-testid="packet-detail-drawer"
+          >
+            <div className="panel-header">
+              <h2 className="panel-title">
+                Packet #{selectedPacketId} Cryptographic Detail
+              </h2>
+              <button
+                type="button"
+                className="btn"
+                onClick={closeInspector}
+                data-testid="btn-close-packet-drawer"
+              >
+                <X size={13} /> Close
+              </button>
             </div>
-          )}
-          {Boolean((packetDetail.packet as Record<string, unknown>).unauthenticated_preview) && (
-            <div
-              style={{
-                padding: 8,
-                marginBottom: 8,
-                borderRadius: 6,
-                border: "1px dashed var(--critical)",
-                background: "rgba(237,27,118,0.08)",
-              }}
-            >
-              <div style={{ fontWeight: 700, color: "#ff77b3", marginBottom: 4 }}>
-                <ShieldAlert size={13} style={{ verticalAlign: "middle", marginRight: 4 }} />
-                UNAUTHENTICATED QUARANTINE PREVIEW (NEVER TRUSTED AS EVIDENCE)
+
+            {loadingPacket && (
+              <div style={{ color: "var(--muted)", padding: 12 }}>
+                Loading packet cryptographic details…
               </div>
-              <pre className="mono" style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 11 }}>
-                {String((packetDetail.packet as Record<string, unknown>).unauthenticated_preview)}
-              </pre>
-            </div>
-          )}
-          <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
-            Received: {formatUtcAndIst(Number((packetDetail.packet as Record<string, unknown>).received_at), showIst)} • SHA3-256:{" "}
-            <span className="mono">{String((packetDetail.packet as Record<string, unknown>).raw_sha3)}</span>
+            )}
+
+            {pktObj && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                  <span className={`status-pill ${pktObj.verdict === "accepted" ? "pill-verified" : "pill-critical"}`}>
+                    {String(pktObj.verdict)}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => handleReverify(Number(pktObj.id))}
+                    data-testid="btn-reverify-packet"
+                  >
+                    <RefreshCw size={13} /> Reverify ML-DSA-65 Signature
+                  </button>
+                </div>
+
+                {reverifyRes && (
+                  <div
+                    style={{
+                      padding: 8,
+                      borderRadius: 6,
+                      background: reverifyRes.signature_valid ? "rgba(31,181,156,0.12)" : "rgba(237,27,118,0.12)",
+                      border: `1px solid ${reverifyRes.signature_valid ? "var(--verified)" : "var(--critical)"}`,
+                    }}
+                    data-testid="reverify-result"
+                  >
+                    Reverify Result: <strong>{reverifyRes.signature_valid ? "VALID" : "INVALID"}</strong> •{" "}
+                    {String(reverifyRes.reason)} ({String(reverifyRes.signature_bytes)}B)
+                  </div>
+                )}
+
+                {Boolean(pktObj.unauthenticated_preview) && (
+                  <div
+                    style={{
+                      padding: 8,
+                      borderRadius: 6,
+                      border: "1px dashed var(--critical)",
+                      background: "rgba(237,27,118,0.08)",
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: "#ff77b3", marginBottom: 4 }}>
+                      <ShieldAlert size={13} style={{ verticalAlign: "middle", marginRight: 4 }} />
+                      UNAUTHENTICATED QUARANTINE PREVIEW (NEVER TRUSTED AS EVIDENCE)
+                    </div>
+                    <pre className="mono" style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 11 }}>
+                      {String(pktObj.unauthenticated_preview)}
+                    </pre>
+                  </div>
+                )}
+
+                <div style={{ padding: 8, borderRadius: 6, background: "var(--panel-alt)", fontSize: 12 }}>
+                  <div>
+                    <strong>Channel / Key:</strong>{" "}
+                    <span className="mono">{String(pktObj.channel)} / {String(pktObj.key_hint ?? "-")}</span>
+                  </div>
+                  <div style={{ marginTop: 4 }}>
+                    <strong>Received:</strong>{" "}
+                    {formatUtcAndIst(Number(pktObj.received_at), showIst)}
+                  </div>
+                  <div style={{ marginTop: 4, wordBreak: "break-all" }}>
+                    <strong>SHA3-256:</strong>{" "}
+                    <span className="mono">{String(pktObj.raw_sha3)}</span>
+                  </div>
+                  <div style={{ marginTop: 4 }}>
+                    <strong>Signature Length:</strong>{" "}
+                    <span className="mono">{String(pktObj.signature_bytes)} bytes</span>
+                  </div>
+                </div>
+
+                {Boolean(pktObj.verified_payload) && (
+                  <div>
+                    <div className="kpi-label" style={{ marginBottom: 4 }}>Verified Signed Envelope</div>
+                    <pre
+                      className="mono"
+                      style={{
+                        margin: 0,
+                        padding: 8,
+                        background: "var(--bg)",
+                        border: "1px solid var(--border)",
+                        borderRadius: 6,
+                        overflowX: "auto",
+                        fontSize: 11,
+                      }}
+                    >
+                      {JSON.stringify(pktObj.verified_payload, null, 2)}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          {Boolean((packetDetail.packet as Record<string, unknown>).verified_payload) && (
-            <pre className="mono" style={{ margin: 0, padding: 8, background: "var(--bg)", borderRadius: 6, overflowX: "auto", fontSize: 11 }}>
-              {JSON.stringify((packetDetail.packet as Record<string, unknown>).verified_payload, null, 2)}
-            </pre>
-          )}
-        </section>
+        </div>
       )}
     </div>
   );

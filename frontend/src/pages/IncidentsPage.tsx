@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { ShieldAlert, MessageSquarePlus, CheckSquare } from "lucide-react";
 import { api, formatTimeShort } from "../api";
 import { IncidentGraph } from "../components/IncidentGraph";
@@ -23,6 +24,7 @@ export function IncidentsPage({
   onSelectEvent,
   onRefresh,
 }: IncidentsPageProps) {
+  const location = useLocation();
   const [revokeS501, setRevokeS501] = useState(true);
   const [isolateWs07, setIsolateWs07] = useState(true);
   const [justification, setJustification] = useState(
@@ -35,6 +37,15 @@ export function IncidentsPage({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (location.hash === "#proposal-section") {
+      const el = document.getElementById("proposal-section");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+  }, [location.hash, incidentDetail?.incident.id]);
 
   const inc = incidentDetail?.incident ?? snapshot.incidents[0] ?? null;
 
@@ -108,8 +119,21 @@ export function IncidentsPage({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {feedback && (
-        <div className="panel" style={{ borderColor: "var(--verified)", color: "#4be0c6" }}>
-          {feedback}
+        <div
+          className="panel"
+          style={{
+            borderColor: "var(--verified)",
+            color: "#4be0c6",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
+        >
+          <span>{feedback}</span>
+          <Link to="/approvals" className="btn btn-primary">
+            Open Approvals →
+          </Link>
         </div>
       )}
       {error && (
@@ -249,11 +273,35 @@ export function IncidentsPage({
       </section>
 
       {/* Analyst Containment / Dismissal Proposal Form */}
-      {user.role === "analyst" && inc.status === "open" && (
-        <section className="panel" style={{ borderColor: "var(--critical)" }}>
-          <div className="panel-header">
-            <h2 className="panel-title">Request Human Authorization (Allowlisted Actions Only)</h2>
+      <section id="proposal-section" className="panel" style={{ borderColor: inc.status === "open" ? "var(--critical)" : "var(--border)" }}>
+        <div className="panel-header">
+          <h2 className="panel-title">Request Human Authorization (Allowlisted Actions Only)</h2>
+          <span className="status-pill pill-muted">Case Status: {inc.status.toUpperCase()}</span>
+        </div>
+
+        {inc.status !== "open" ? (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+            <span style={{ color: "var(--muted)" }}>
+              {inc.status === "review"
+                ? "A proposal is currently pending independent reviewer authorization in Approvals."
+                : `Incident is currently '${inc.status}'. Manage containment verification and recovery in Recovery.`}
+            </span>
+            <Link to={inc.status === "review" ? "/approvals" : "/recovery"} className="btn btn-primary">
+              {inc.status === "review" ? "Go to Approvals →" : "Go to Recovery →"}
+            </Link>
           </div>
+        ) : user.role !== "analyst" ? (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+            <span style={{ color: "var(--muted)" }}>
+              Signed in as <strong>{user.role}</strong>. Only an <strong>analyst</strong> may submit a containment or dismissal proposal; reviewers authorize pending proposals in Approvals.
+            </span>
+            {user.role === "reviewer" && (
+              <Link to="/approvals" className="btn btn-amber">
+                Open Approvals Inbox →
+              </Link>
+            )}
+          </div>
+        ) : (
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
             <div>
               <div style={{ fontWeight: 700, marginBottom: 6 }}>Containment Plan (S501 / WS-07)</div>
@@ -321,8 +369,8 @@ export function IncidentsPage({
               </button>
             </div>
           </div>
-        </section>
-      )}
+        )}
+      </section>
 
       {/* Notes & Material Revisions */}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>

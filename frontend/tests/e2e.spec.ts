@@ -149,8 +149,19 @@ test.describe("TraceProof Dual-Context E2E", () => {
     await expect(analystPage.getByTestId("resource-S501")).toContainText("active");
     await expect(analystPage.getByTestId("resource-WS-07")).toContainText("active");
 
-    // 2. Analyst proposes containment
-    await analystPage.getByRole("link", { name: /Incidents/i }).click();
+    // Verify Evidence -> Inspect drawer & ML-DSA-65 reverify works visibly
+    await analystPage.getByRole("link", { name: /Evidence/i }).click();
+    await analystPage.locator('[data-testid^="btn-inspect-packet-"]').first().click();
+    await expect(analystPage.getByTestId("packet-detail-drawer")).toBeVisible();
+    await analystPage.getByTestId("btn-reverify-packet").click();
+    await expect(analystPage.getByTestId("reverify-result")).toContainText("VALID");
+    await analystPage.getByTestId("btn-close-packet-drawer").click();
+    await expect(analystPage.getByTestId("packet-detail-drawer")).toHaveCount(0);
+
+    // 2. Banner "Review Evidence & Propose" navigates to Incidents & brings proposal form into view
+    await analystPage.getByTestId("btn-banner-review-propose").click();
+    await expect(analystPage).toHaveURL(/\/incidents/);
+    await expect(analystPage.getByTestId("btn-submit-proposal")).toBeVisible();
     await assertNoOverflow(analystPage);
     await analystPage.screenshot({
       path: path.join(shotsDir, "02-incidents-1366x768.png"),

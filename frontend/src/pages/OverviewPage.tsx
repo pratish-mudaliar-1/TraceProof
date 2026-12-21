@@ -334,7 +334,7 @@ export function OverviewPage({
                 <button
                   type="button"
                   className="btn btn-critical"
-                  onClick={() => navigate("/incidents")}
+                  onClick={() => navigate("/incidents#proposal-section")}
                 >
                   <ShieldAlert size={14} /> Prepare Human Review Proposal
                 </button>
