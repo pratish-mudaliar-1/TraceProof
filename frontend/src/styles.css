@@ -273,6 +273,13 @@ a:focus-visible {
   align-items: stretch;
 }
 
+.incidents-graph-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 10px;
+  align-items: start;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -440,7 +447,8 @@ table.data-table tr.selected-row {
 }
 
 @media (max-width: 1120px) {
-  .overview-grid {
+  .overview-grid,
+  .incidents-graph-grid {
     grid-template-columns: 1fr;
   }
   .kpi-strip {

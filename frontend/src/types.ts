@@ -290,6 +290,10 @@ export interface GraphEdgeData {
   explanation?: string;
 }
 
+export type GraphSelection =
+  | { kind: "node"; node: GraphNodeData }
+  | { kind: "edge"; edge: GraphEdgeData };
+
 export interface IncidentDetail {
   incident: IncidentRow;
   graph: {

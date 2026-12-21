@@ -8,14 +8,21 @@ import {
   type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import type { GraphEdgeData, GraphNodeData, IncidentRow } from "../types";
+import type {
+  GraphEdgeData,
+  GraphNodeData,
+  GraphSelection,
+  IncidentRow,
+} from "../types";
 
 interface IncidentGraphProps {
   nodes: GraphNodeData[];
   edges: GraphEdgeData[];
   selectedEventId: number | null;
+  selection?: GraphSelection | null;
   incidentStatus?: IncidentRow["status"];
   onSelectEvent?: (eventId: number) => void;
+  onSelectGraphItem?: (selection: GraphSelection) => void;
   height?: number;
 }
 
@@ -23,8 +30,10 @@ export function IncidentGraph({
   nodes,
   edges,
   selectedEventId,
+  selection = null,
   incidentStatus = "open",
   onSelectEvent,
+  onSelectGraphItem,
   height = 360,
 }: IncidentGraphProps) {
   const isReviewedAndApproved =
@@ -49,7 +58,6 @@ export function IncidentGraph({
       grouped[col].push(n);
     }
 
-    // Track error event IDs and targets connected to error events
     const errorNodeIds = new Set<string>();
     for (const n of nodes) {
       if (n.kind === "gap" || Boolean(n.stage) || Boolean(n.in_chain)) {
@@ -70,12 +78,13 @@ export function IncidentGraph({
     Object.entries(grouped).forEach(([colStr, list]) => {
       const col = Number(colStr);
       list.forEach((n, rowIdx) => {
-        const isSelected = n.event_id != null && n.event_id === selectedEventId;
+        const isSelected =
+          (selection?.kind === "node" && selection.node.id === n.id) ||
+          (selection?.kind !== "edge" && n.event_id != null && n.event_id === selectedEventId);
         const isGap = n.kind === "gap";
         const isChainOrStage = Boolean(n.stage) || Boolean(n.in_chain);
         const isAffected = isChainOrStage || affectedTargetIds.has(n.id);
 
-        // Red error path until reviewer has reviewed and approved containment
         const showRed = isGap || (isAffected && !isReviewedAndApproved);
         const showTeal = !isGap && isAffected && isReviewedAndApproved;
 
@@ -87,13 +96,21 @@ export function IncidentGraph({
               ? "#1FB59C"
               : "#383846";
 
-        const bgColor = showRed
-          ? "rgba(237,27,118,0.16)"
-          : showTeal
-            ? "rgba(31,181,156,0.10)"
-            : "#1A1A20";
+        const bgColor = isSelected
+          ? "rgba(245,158,11,0.14)"
+          : showRed
+            ? "rgba(237,27,118,0.16)"
+            : showTeal
+              ? "rgba(31,181,156,0.10)"
+              : "#1A1A20";
 
-        const tagColor = showRed ? "#ff77b3" : showTeal ? "#4be0c6" : "#a6a0a8";
+        const tagColor = isSelected
+          ? "#fbbf24"
+          : showRed
+            ? "#ff77b3"
+            : showTeal
+              ? "#4be0c6"
+              : "#a6a0a8";
 
         rfNodes.push({
           id: n.id,
@@ -121,11 +138,11 @@ export function IncidentGraph({
           },
           style: {
             background: bgColor,
-            border: `${isSelected ? 2 : 1.5}px ${isGap ? "dashed" : "solid"} ${borderColor}`,
+            border: `${isSelected ? 2.5 : 1.5}px ${isGap ? "dashed" : "solid"} ${borderColor}`,
             borderRadius: 8,
             padding: "6px 10px",
             minWidth: 165,
-            cursor: n.event_id ? "pointer" : "default",
+            cursor: "pointer",
           },
         });
       });
@@ -134,6 +151,11 @@ export function IncidentGraph({
     const rfEdges: Edge[] = edges.map((e, idx) => {
       const isStageLink = e.kind === "stage_link";
       const isGapLink = e.kind === "gap_link";
+      const isSelectedEdge =
+        selection?.kind === "edge" &&
+        selection.edge.source === e.source &&
+        selection.edge.target === e.target &&
+        selection.edge.kind === e.kind;
       const touchesError =
         isStageLink ||
         isGapLink ||
@@ -142,30 +164,43 @@ export function IncidentGraph({
 
       const edgeRed = isGapLink || (touchesError && !isReviewedAndApproved);
       const edgeTeal = !isGapLink && touchesError && isReviewedAndApproved;
-      const strokeColor = edgeRed ? "#ED1B76" : edgeTeal ? "#1FB59C" : "#4b5563";
+      const strokeColor = isSelectedEdge
+        ? "#F59E0B"
+        : edgeRed
+          ? "#ED1B76"
+          : edgeTeal
+            ? "#1FB59C"
+            : "#4b5563";
 
       return {
         id: `e-${idx}-${e.source}-${e.target}`,
         source: e.source,
         target: e.target,
         label: e.label,
-        animated: isStageLink || edgeRed,
+        animated: isStageLink || edgeRed || isSelectedEdge,
+        interactionWidth: 20,
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: edgeRed ? "#ED1B76" : edgeTeal ? "#1FB59C" : "#6b7280",
+          color: strokeColor,
         },
         style: {
           stroke: strokeColor,
-          strokeWidth: isStageLink || edgeRed ? 2.2 : 1.2,
+          strokeWidth: isSelectedEdge ? 3.2 : isStageLink || edgeRed ? 2.2 : 1.4,
           strokeDasharray: isGapLink ? "5 4" : undefined,
+          cursor: "pointer",
         },
-        labelStyle: { fill: edgeRed ? "#ff99c8" : "#F4EFE8", fontSize: 10, fontWeight: 600 },
+        labelStyle: {
+          fill: isSelectedEdge ? "#fbbf24" : edgeRed ? "#ff99c8" : "#F4EFE8",
+          fontSize: 10,
+          fontWeight: 600,
+          cursor: "pointer",
+        },
         labelBgStyle: { fill: "#131318", fillOpacity: 0.9 },
       };
     });
 
     return { flowNodes: rfNodes, flowEdges: rfEdges };
-  }, [nodes, edges, selectedEventId, isReviewedAndApproved]);
+  }, [nodes, edges, selectedEventId, selection, isReviewedAndApproved]);
 
   if (nodes.length === 0) {
     return (
@@ -202,8 +237,20 @@ export function IncidentGraph({
         fitView
         onNodeClick={(_evt, node) => {
           const found = nodes.find((n) => n.id === node.id);
-          if (found?.event_id && onSelectEvent) {
+          if (!found) return;
+          if (onSelectGraphItem) {
+            onSelectGraphItem({ kind: "node", node: found });
+          }
+          if (found.event_id && onSelectEvent) {
             onSelectEvent(found.event_id);
+          }
+        }}
+        onEdgeClick={(_evt, rfEdge) => {
+          const foundEdge = edges.find(
+            (e, idx) => `e-${idx}-${e.source}-${e.target}` === rfEdge.id
+          );
+          if (foundEdge && onSelectGraphItem) {
+            onSelectGraphItem({ kind: "edge", edge: foundEdge });
           }
         }}
         proOptions={{ hideAttribution: true }}

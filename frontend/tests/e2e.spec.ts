@@ -139,6 +139,11 @@ test.describe("TraceProof Dual-Context E2E", () => {
     await expect(analystPage.getByTestId("kpi-accepted")).toContainText("7");
     await expect(analystPage.getByTestId("kpi-quarantined")).toContainText("0");
     await expect(analystPage.getByTestId("incident-graph")).toHaveAttribute("data-approved", "false");
+    // Click an actor/session node and an edge in the graph to confirm full click-to-inspect works
+    await analystPage.locator('.react-flow__node[data-id="session:S501"]').click();
+    await expect(analystPage.getByTestId("graph-inspector-panel")).toContainText("SESSION: S501");
+    await analystPage.locator(".react-flow__edge").first().click({ force: true });
+    await expect(analystPage.getByTestId("graph-inspector-panel")).toContainText("Graph Link:");
     await assertNoOverflow(analystPage);
 
     // Pressing Play after event #7 continues streaming background telemetry past 7
@@ -198,17 +203,17 @@ test.describe("TraceProof Dual-Context E2E", () => {
     await reviewerPage.getByTestId("btn-reject").click();
     await expect(reviewerPage.getByText(/Committed decision 'rejected'/i)).toBeVisible();
 
-    await analystPage.getByRole("link", { name: /Recovery/i }).click();
+    await analystPage.getByLabel("Workspace sections").getByRole("link", { name: /Recovery/i }).click();
     await analystPage.getByTestId("btn-followup-check").click();
     await expect(analystPage.getByTestId("followup-result").last()).toContainText("ALLOWED");
 
     // 4. Analyst resubmits containment -> Reviewer APPROVES -> follow-up DENIED
-    await analystPage.getByRole("link", { name: /Incidents/i }).click();
+    await analystPage.getByLabel("Workspace sections").getByRole("link", { name: /Incidents/i }).click();
     await analystPage.getByTestId("btn-submit-proposal").click();
     await expect(analystPage.getByText(/Submitted containment proposal/i)).toBeVisible();
 
     await reviewerPage.reload();
-    await reviewerPage.getByRole("link", { name: /Approvals/i }).click();
+    await reviewerPage.getByLabel("Workspace sections").getByRole("link", { name: /Approvals/i }).click();
     await reviewerPage
       .getByTestId("reviewer-reason-input")
       .first()
@@ -220,14 +225,14 @@ test.describe("TraceProof Dual-Context E2E", () => {
     await reviewerPage.getByTestId("btn-approve").first().click();
     await expect(reviewerPage.getByText(/Committed decision 'approved'/i)).toBeVisible();
 
-    await analystPage.getByRole("link", { name: /Recovery/i }).click();
+    await analystPage.getByLabel("Workspace sections").getByRole("link", { name: /Recovery/i }).click();
     await expect(analystPage.getByTestId("resource-S501")).toContainText("revoked");
     await expect(analystPage.getByTestId("resource-WS-07")).toContainText("isolated");
     await analystPage.getByTestId("btn-followup-check").click();
     await expect(analystPage.getByTestId("followup-result").last()).toContainText("DENIED");
 
     // Original events remain visible after containment & graph turns approved/teal
-    await analystPage.getByRole("link", { name: /Incidents/i }).click();
+    await analystPage.getByLabel("Workspace sections").getByRole("link", { name: /Incidents/i }).click();
     await expect(analystPage.getByText(/role_change/i).first()).toBeVisible();
     await expect(analystPage.getByTestId("incident-graph")).toHaveAttribute("data-approved", "true");
 
@@ -245,7 +250,7 @@ test.describe("TraceProof Dual-Context E2E", () => {
     ignoreNetworkDropErrors = false;
     await analystPage.reload();
     await reviewerPage.reload();
-    await analystPage.getByRole("link", { name: /Recovery/i }).click();
+    await analystPage.getByLabel("Workspace sections").getByRole("link", { name: /Recovery/i }).click();
     await expect(analystPage.getByTestId("resource-S501")).toContainText("revoked");
     await expect(analystPage.getByTestId("resource-WS-07")).toContainText("isolated");
 
@@ -257,7 +262,7 @@ test.describe("TraceProof Dual-Context E2E", () => {
     await analystPage.getByTestId("btn-propose-recovery").click();
     await expect(analystPage.getByText(/Submitted separate recovery proposal/i)).toBeVisible();
 
-    await reviewerPage.getByRole("link", { name: /Approvals/i }).click();
+    await reviewerPage.getByLabel("Workspace sections").getByRole("link", { name: /Approvals/i }).click();
     await reviewerPage
       .getByTestId("reviewer-reason-input")
       .first()
@@ -269,7 +274,7 @@ test.describe("TraceProof Dual-Context E2E", () => {
     await reviewerPage.getByTestId("btn-approve").first().click();
     await expect(reviewerPage.getByText(/Committed decision 'approved'/i)).toBeVisible();
 
-    await analystPage.getByRole("link", { name: /Recovery/i }).click();
+    await analystPage.getByLabel("Workspace sections").getByRole("link", { name: /Recovery/i }).click();
     await expect(analystPage.getByTestId("resource-WS-07")).toContainText("active");
     await expect(analystPage.getByTestId("resource-S502")).toContainText("active");
     await expect(analystPage.getByTestId("resource-S501")).toContainText("revoked");

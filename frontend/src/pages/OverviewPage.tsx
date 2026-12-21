@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AlertTriangle, CheckCircle2, PauseCircle, ShieldAlert } from "lucide-react";
 import { formatTimeShort } from "../api";
+import { GraphSelectionInspector } from "../components/GraphSelectionInspector";
 import { IncidentGraph } from "../components/IncidentGraph";
 import { TimelineChart } from "../components/TimelineChart";
-import type { IncidentDetail, RunSnapshot, UserInfo } from "../types";
+import type { GraphSelection, IncidentDetail, RunSnapshot, UserInfo } from "../types";
 
 interface OverviewPageProps {
   snapshot: RunSnapshot;
@@ -27,6 +28,7 @@ export function OverviewPage({
   const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [severityFilter, setSeverityFilter] = useState<string>("all");
   const [pauseVisual, setPauseVisual] = useState(false);
+  const [graphSelection, setGraphSelection] = useState<GraphSelection | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
 
   const activeIncident = incidentDetail?.incident ?? snapshot.incidents[0] ?? null;
@@ -56,12 +58,28 @@ export function OverviewPage({
     });
   }, [events, sourceFilter, severityFilter, findingsByEvent]);
 
-  const selectedEvent = useMemo(
-    () => snapshot.events.find((e) => e.id === selectedEventId) ?? null,
-    [snapshot.events, selectedEventId]
-  );
-
-  const selectedFindings = selectedEvent ? findingsByEvent.get(selectedEvent.id) ?? [] : [];
+  const activeGraphSelection: GraphSelection | null = useMemo(() => {
+    if (graphSelection) return graphSelection;
+    if (selectedEventId != null && incidentDetail) {
+      const node = incidentDetail.graph.nodes.find((n) => n.event_id === selectedEventId);
+      if (node) return { kind: "node", node };
+      const ev = snapshot.events.find((e) => e.id === selectedEventId);
+      if (ev) {
+        return {
+          kind: "node",
+          node: {
+            id: `event:${ev.id}`,
+            kind: "event",
+            label: `${ev.action} (${ev.asset})`,
+            verified: true,
+            event_id: ev.id,
+            seq: ev.seq,
+          },
+        };
+      }
+    }
+    return null;
+  }, [graphSelection, selectedEventId, incidentDetail, snapshot.events]);
 
   useEffect(() => {
     if (!pauseVisual && feedRef.current) {
@@ -162,7 +180,10 @@ export function OverviewPage({
                 <button
                   key={ev.id}
                   type="button"
-                  onClick={() => onSelectEvent(ev.id)}
+                  onClick={() => {
+                    setGraphSelection(null);
+                    onSelectEvent(ev.id);
+                  }}
                   style={{
                     textAlign: "left",
                     padding: "8px 10px",
@@ -253,8 +274,15 @@ export function OverviewPage({
               nodes={incidentDetail?.graph.nodes ?? []}
               edges={incidentDetail?.graph.edges ?? []}
               selectedEventId={selectedEventId}
+              selection={activeGraphSelection}
               incidentStatus={activeIncident?.status}
               onSelectEvent={(eid) => onSelectEvent(eid)}
+              onSelectGraphItem={(sel) => {
+                setGraphSelection(sel);
+                if (sel.kind === "node" && sel.node.event_id != null) {
+                  onSelectEvent(sel.node.event_id);
+                }
+              }}
               height={340}
             />
           </div>
@@ -372,58 +400,18 @@ export function OverviewPage({
             </div>
           )}
 
-          {selectedEvent && (
-            <div
-              style={{
-                borderTop: "1px solid var(--border)",
-                paddingTop: 10,
-                display: "flex",
-                flexDirection: "column",
-                gap: 6,
+          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }}>
+            <GraphSelectionInspector
+              selection={activeGraphSelection}
+              snapshot={snapshot}
+              incidentDetail={incidentDetail}
+              showIst={showIst}
+              onClear={() => {
+                setGraphSelection(null);
+                onSelectEvent(null);
               }}
-            >
-              <div style={{ fontSize: 12, fontWeight: 700 }}>
-                Selected Event #{selectedEvent.seq} ({selectedEvent.action})
-              </div>
-              <div className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
-                SHA3: {selectedEvent.sha3.slice(0, 20)}…
-              </div>
-              <div className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
-                Key: {selectedEvent.key_id}
-              </div>
-              <pre
-                className="mono"
-                style={{
-                  margin: 0,
-                  padding: 8,
-                  borderRadius: 6,
-                  background: "var(--bg)",
-                  border: "1px solid var(--border)",
-                  fontSize: 11,
-                  overflowX: "auto",
-                }}
-              >
-                {JSON.stringify(selectedEvent.details, null, 2)}
-              </pre>
-              {selectedFindings.map((f) => (
-                <div
-                  key={f.id}
-                  style={{
-                    padding: 7,
-                    borderRadius: 6,
-                    background: "var(--panel-alt)",
-                    border: "1px solid var(--border)",
-                    fontSize: 11,
-                  }}
-                >
-                  <strong>{f.detector}</strong> ({f.version}) • score={f.score}
-                  <div style={{ color: "var(--muted)", marginTop: 3 }}>
-                    {String(f.reason?.summary ?? "")}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+            />
+          </div>
         </section>
       </div>
     </div>

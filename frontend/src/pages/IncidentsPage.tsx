@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { ShieldAlert, MessageSquarePlus, CheckSquare } from "lucide-react";
 import { api, formatTimeShort } from "../api";
+import { GraphSelectionInspector } from "../components/GraphSelectionInspector";
 import { IncidentGraph } from "../components/IncidentGraph";
-import type { IncidentDetail, RunSnapshot, UserInfo } from "../types";
+import type { GraphSelection, IncidentDetail, RunSnapshot, UserInfo } from "../types";
 
 interface IncidentsPageProps {
   snapshot: RunSnapshot;
@@ -34,6 +35,7 @@ export function IncidentsPage({
     "Verified authorized maintenance ticket CHG-2026-441; dismissing without resource changes."
   );
   const [noteBody, setNoteBody] = useState("");
+  const [graphSelection, setGraphSelection] = useState<GraphSelection | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -211,19 +213,41 @@ export function IncidentsPage({
         </section>
       </div>
 
-      {/* Interactive Incident Graph */}
+      {/* Interactive Incident Graph + Selection Inspector */}
       <section className="panel">
         <div className="panel-header">
           <h2 className="panel-title">Episode Attack Graph (Actor, Session, Endpoint, Database &amp; Gaps)</h2>
+          <span style={{ fontSize: 11, color: "var(--muted)" }}>
+            Click any node or edge to inspect
+          </span>
         </div>
-        <IncidentGraph
-          nodes={incidentDetail.graph.nodes}
-          edges={incidentDetail.graph.edges}
-          selectedEventId={selectedEventId}
-          incidentStatus={inc.status}
-          onSelectEvent={onSelectEvent}
-          height={320}
-        />
+        <div className="incidents-graph-grid">
+          <IncidentGraph
+            nodes={incidentDetail.graph.nodes}
+            edges={incidentDetail.graph.edges}
+            selectedEventId={selectedEventId}
+            selection={graphSelection}
+            incidentStatus={inc.status}
+            onSelectEvent={onSelectEvent}
+            onSelectGraphItem={(sel) => {
+              setGraphSelection(sel);
+              if (sel.kind === "node" && sel.node.event_id != null) {
+                onSelectEvent(sel.node.event_id);
+              }
+            }}
+            height={320}
+          />
+          <GraphSelectionInspector
+            selection={graphSelection}
+            snapshot={snapshot}
+            incidentDetail={incidentDetail}
+            showIst={showIst}
+            onClear={() => {
+              setGraphSelection(null);
+              onSelectEvent(null);
+            }}
+          />
+        </div>
       </section>
 
       {/* Evidence Table */}
