@@ -1,0 +1,27 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+playwright-report/
+test-results/
+
+# Runtime & secrets (never commit keys, DBs, reports, or browser state)
+runtime/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.key
+*.pem
+*.zip
+.env
+
+# Logs
+*.log

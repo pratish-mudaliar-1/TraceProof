@@ -1,0 +1,67 @@
+{
+  "scenarios": [
+    {
+      "id": "original_chain",
+      "name": "1. Original Complete Chain (Judge Walkthrough)",
+      "short": "Complete 9-minute cross-source chain (02:03 login -> 02:06 admin -> 02:12 bulk read)",
+      "description": "U200 routine login at 01:55, then U102 anomalous login on S501 at 02:03 [12,2,6], admin role_change on WS-07 at 02:06, and 1,500 MB bulk_read on DB-02 at 02:12. Produces a single critical incident (risk=98) requiring human review.",
+      "default_step_mode": false
+    },
+    {
+      "id": "tampered_endpoint",
+      "name": "2. Tampered Endpoint Packet",
+      "short": "Endpoint role_change mutated to normal_read after ML-DSA-65 signing",
+      "description": "Mutates a transit copy of the 02:06 endpoint packet from role_change to normal_read while retaining the original signature. Quarantined as bad_signature; an archive copy can optionally be retrieved for side-by-side comparison.",
+      "default_step_mode": true
+    },
+    {
+      "id": "replay_db_packet",
+      "name": "3. Replayed Database Packet",
+      "short": "Exact previously accepted 02:12 DB packet + signature resubmitted",
+      "description": "Resubmits the exact accepted 1,500 MB bulk_read packet and signature. Rejected as duplicate by event_uid and sequence tracking without inflating incident risk.",
+      "default_step_mode": true
+    },
+    {
+      "id": "split_session_s502",
+      "name": "4. Split Session (Bulk Read in S502)",
+      "short": "02:12 bulk_read occurs in separate session S502",
+      "description": "Places the 02:12 bulk_read in session S502 instead of S501. Prevents false correlation across distinct sessions while keeping S501 (2 stages) and S502 (bulk read) visible.",
+      "default_step_mode": true
+    },
+    {
+      "id": "routine_login_only",
+      "name": "5. Routine Sign-In Only [0, 13, 1]",
+      "short": "Normal business-hours login with features [0, 13, 1]",
+      "description": "Single U102 login with 0 failures, hour 13 UTC, 1 device. IsolationForest scores positive (inlier) and zero incidents are created.",
+      "default_step_mode": true
+    },
+    {
+      "id": "expired_window_0238",
+      "name": "6. Expired Correlation Window (02:38)",
+      "short": "Bulk read delayed to 02:38 (35 minutes after 02:03 login)",
+      "description": "Moves the 1,500 MB bulk_read to 02:38 UTC, exceeding the 15-minute inclusive correlation window from the 02:03 login. Window expiration prevents full-chain escalation.",
+      "default_step_mode": true
+    },
+    {
+      "id": "sequence_gap_late",
+      "name": "7. Sequence Gap & Late Arrival",
+      "short": "Intermediate endpoint seq=2 omitted then delivered late",
+      "description": "Endpoint emits seq=1 and seq=3, omitting seq=2 (02:06 role_change). A source gap is flagged until seq=2 arrives late at 02:14, filling the gap and completing correlation.",
+      "default_step_mode": true
+    },
+    {
+      "id": "unknown_source_key",
+      "name": "8. Unknown Source Key",
+      "short": "Endpoint packet signed by unpinned external key",
+      "description": "Endpoint packet arrives with an unrecognized key_hint signed by an unpinned ML-DSA-65 key. Rejected immediately as unknown_key and quarantined.",
+      "default_step_mode": true
+    },
+    {
+      "id": "benign_maintenance",
+      "name": "9. Benign Authorized Maintenance",
+      "short": "Signed maintenance window activity for analyst dismissal",
+      "description": "U102 performs authorized off-hours maintenance under change ticket CHG-2026-441. Produces valid signed telemetry that an analyst & reviewer can inspect and dismiss.",
+      "default_step_mode": true
+    }
+  ]
+}
