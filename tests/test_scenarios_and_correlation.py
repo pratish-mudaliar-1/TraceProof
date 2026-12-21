@@ -141,3 +141,22 @@ def test_exact_15_minute_boundary_and_out_of_order(env_paths: tuple[Path, Path])
     assert ingest_three(900_000) == 98.0
     # 15 minutes + 1 ms (900,001 ms) -> expired window -> NOT 98.0 (C=50 => 83.0)
     assert ingest_three(900_001) == 83.0
+
+
+def test_continuous_background_stream_past_initial_seven(env_paths: tuple[Path, Path]) -> None:
+    db_path, keys_dir = env_paths
+    pw = "test-key-passphrase"
+    analyst = {"id": "u-analyst", "username": "analyst", "role": "analyst"}
+    with write_tx(db_path) as conn:
+        run = create_run(conn, scenario="original_chain", step_mode=False, include_background=True, keys_dir=keys_dir, passphrase=pw)
+        rid = run["id"]
+        control_run(conn, run_id=rid, action="run_all", actor_user=analyst, keys_dir=keys_dir, passphrase=pw)
+        cnt_before = conn.execute("SELECT COUNT(*) AS c FROM events WHERE run_id = ?", (rid,)).fetchone()["c"]
+        assert cnt_before == 7
+
+        # Stepping or playing with include_background=True emits event #8, #9, ...
+        control_run(conn, run_id=rid, action="step", actor_user=analyst, keys_dir=keys_dir, passphrase=pw)
+        control_run(conn, run_id=rid, action="step", actor_user=analyst, keys_dir=keys_dir, passphrase=pw)
+        cnt_after = conn.execute("SELECT COUNT(*) AS c FROM events WHERE run_id = ?", (rid,)).fetchone()["c"]
+        assert cnt_after == 9
+

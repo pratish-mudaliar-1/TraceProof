@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AlertTriangle, CheckCircle2, PauseCircle, ShieldAlert } from "lucide-react";
 import { formatTimeShort } from "../api";
@@ -27,6 +27,7 @@ export function OverviewPage({
   const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [severityFilter, setSeverityFilter] = useState<string>("all");
   const [pauseVisual, setPauseVisual] = useState(false);
+  const feedRef = useRef<HTMLDivElement | null>(null);
 
   const activeIncident = incidentDetail?.incident ?? snapshot.incidents[0] ?? null;
 
@@ -61,6 +62,12 @@ export function OverviewPage({
   );
 
   const selectedFindings = selectedEvent ? findingsByEvent.get(selectedEvent.id) ?? [] : [];
+
+  useEffect(() => {
+    if (!pauseVisual && feedRef.current) {
+      feedRef.current.scrollTop = feedRef.current.scrollHeight;
+    }
+  }, [filteredEvents.length, pauseVisual]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -141,7 +148,7 @@ export function OverviewPage({
             </select>
           </div>
 
-          <div style={{ overflowY: "auto", display: "flex", flexDirection: "column", gap: 6, flex: 1 }}>
+          <div ref={feedRef} style={{ overflowY: "auto", display: "flex", flexDirection: "column", gap: 6, flex: 1 }}>
             {filteredEvents.length === 0 && snapshot.packets.length === 0 && (
               <div style={{ color: "var(--muted)", padding: 12 }}>
                 Run is paused at cursor 0. Click Play or Next Event in the top bar.
@@ -211,10 +218,27 @@ export function OverviewPage({
         <section style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
           <div className="panel">
             <div className="panel-header">
-              <h2 className="panel-title">
-                Correlated Episode Graph{" "}
-                {activeIncident ? `— ${activeIncident.case_key}` : ""}
-              </h2>
+              <div>
+                <h2 className="panel-title">
+                  Correlated Episode Graph{" "}
+                  {activeIncident ? `— ${activeIncident.case_key}` : ""}
+                </h2>
+                {activeIncident && (
+                  <div
+                    style={{
+                      fontSize: 11,
+                      marginTop: 2,
+                      color: ["contained", "monitoring", "resolved", "dismissed"].includes(activeIncident.status)
+                        ? "#4be0c6"
+                        : "#ff77b3",
+                    }}
+                  >
+                    {["contained", "monitoring", "resolved", "dismissed"].includes(activeIncident.status)
+                      ? "● Verified & contained by reviewer"
+                      : "● Error path highlighted in red until reviewer approves"}
+                  </div>
+                )}
+              </div>
               {activeIncident && (
                 <button
                   type="button"
@@ -229,6 +253,7 @@ export function OverviewPage({
               nodes={incidentDetail?.graph.nodes ?? []}
               edges={incidentDetail?.graph.edges ?? []}
               selectedEventId={selectedEventId}
+              incidentStatus={activeIncident?.status}
               onSelectEvent={(eid) => onSelectEvent(eid)}
               height={340}
             />

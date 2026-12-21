@@ -19,6 +19,7 @@ from backend.scenarios import (
     SCENARIO_CATALOG,
     SCENARIO_IDS,
     PlannedPacket,
+    build_background_tick_packet,
     build_followup_access_packet,
     build_renewed_alert_packet,
     build_scenario_packets,
@@ -230,12 +231,51 @@ def _ingest_planned_packet(
     return res
 
 
+def _emit_next_background_packet(
+    conn: sqlite3.Connection,
+    *,
+    run_id: str,
+    bg_index: int,
+    event_ms: int,
+    real_ts: int,
+    keys_dir: Path | None = None,
+    passphrase: str | None = None,
+) -> dict[str, Any]:
+    stream_rows = conn.execute(
+        "SELECT source_id, next_expected_seq FROM streams WHERE run_id = ?",
+        (run_id,),
+    ).fetchall()
+    seq_map = {r["source_id"]: int(r["next_expected_seq"]) for r in stream_rows}
+    for sid in ("id-collector", "edr-collector", "db-collector"):
+        seq_map.setdefault(sid, 1)
+
+    source_id, key_id, _seq, raw, sig, label = build_background_tick_packet(
+        run_id=run_id,
+        bg_index=bg_index,
+        seq_by_source=seq_map,
+        event_ms=event_ms,
+        keys_dir=keys_dir,
+        passphrase=passphrase,
+    )
+    res = ingest_packet(
+        conn,
+        run_id=run_id,
+        channel=source_id,
+        key_hint=key_id,
+        raw_bytes=raw,
+        signature_bytes=sig,
+        received_at=real_ts,
+    )
+    return {"label": label, "ingest_result": res}
+
+
 def step_run_once(
     conn: sqlite3.Connection,
     run_id: str,
     *,
     keys_dir: Path | None = None,
     passphrase: str | None = None,
+    allow_background_step: bool = False,
 ) -> dict[str, Any]:
     """Deliver the next single planned packet and advance virtual_ms to it."""
     ts = now_ms()
@@ -255,20 +295,57 @@ def step_run_once(
     cursor = int(run["cursor"])
 
     if cursor >= len(pkts):
+        if allow_background_step and include_bg:
+            new_virtual_ms = int(run["virtual_ms"]) + 60_000
+            bg_index = cursor - len(pkts)
+            bg_res = _emit_next_background_packet(
+                conn,
+                run_id=run_id,
+                bg_index=bg_index,
+                event_ms=new_virtual_ms,
+                real_ts=ts,
+                keys_dir=keys_dir,
+                passphrase=passphrase,
+            )
+            new_cursor = cursor + 1
+            conn.execute(
+                "UPDATE runs SET cursor = ?, virtual_ms = ?, state = 'paused' WHERE id = ?",
+                (new_cursor, new_virtual_ms, run_id),
+            )
+            conn.execute("UPDATE simulation_scheduler SET last_tick_real_ms = ? WHERE run_id = ?", (ts, run_id))
+            conn.execute(
+                "INSERT INTO outbox(run_id, topic, payload_json, at_ms) VALUES (?, 'clock', ?, ?)",
+                (run_id, canonical_json_bytes({"cursor": new_cursor, "virtual_ms": new_virtual_ms, "state": "paused"}).decode("utf-8"), ts),
+            )
+            return {
+                "delivered": True,
+                "label": bg_res["label"],
+                "cursor": new_cursor,
+                "total_planned": len(pkts),
+                "virtual_ms": new_virtual_ms,
+                "state": "paused",
+                "ingest_result": bg_res["ingest_result"],
+            }
         if run["state"] != "finished":
             conn.execute("UPDATE runs SET state = 'finished' WHERE id = ?", (run_id,))
         return {"delivered": False, "cursor": cursor, "total_planned": len(pkts), "state": "finished"}
 
+    had_critical_before = bool(
+        conn.execute(
+            "SELECT 1 FROM incidents WHERE run_id = ? AND status = 'open' AND risk >= 75",
+            (run_id,),
+        ).fetchone()
+    )
     pkt = pkts[cursor]
     new_virtual_ms = max(int(run["virtual_ms"]), pkt.deliver_at_ms)
     res = _ingest_planned_packet(conn, run_id, pkt, ts)
     new_cursor = cursor + 1
 
-    # Auto-pause if a critical case is now open and auto_pause is enabled, or if finished
+    # Auto-pause once when a critical case opens and auto_pause is enabled
     new_state = run["state"]
-    if new_cursor >= len(pkts):
+    if new_cursor >= len(pkts) and not include_bg:
         new_state = "finished"
-    elif auto_pause:
+    elif auto_pause and not had_critical_before:
         crit = conn.execute(
             "SELECT 1 FROM incidents WHERE run_id = ? AND status = 'open' AND risk >= 75",
             (run_id,),
@@ -333,10 +410,16 @@ def tick_playing_runs(
         new_state = "playing"
 
         while cursor < len(pkts) and pkts[cursor].deliver_at_ms <= new_virtual:
+            had_crit = bool(
+                conn.execute(
+                    "SELECT 1 FROM incidents WHERE run_id = ? AND status = 'open' AND risk >= 75",
+                    (run_id,),
+                ).fetchone()
+            )
             pkt = pkts[cursor]
             _ingest_planned_packet(conn, run_id, pkt, ts)
             cursor += 1
-            if auto_pause:
+            if auto_pause and not had_crit:
                 crit = conn.execute(
                     "SELECT 1 FROM incidents WHERE run_id = ? AND status = 'open' AND risk >= 75",
                     (run_id,),
@@ -347,7 +430,28 @@ def tick_playing_runs(
                     break
 
         if cursor >= len(pkts) and new_state == "playing":
-            new_state = "finished"
+            if not include_bg:
+                new_state = "finished"
+            else:
+                # Continuous background telemetry monitoring (1 routine event per simulated minute, capped at 250 total)
+                last_ev = conn.execute(
+                    "SELECT COALESCE(MAX(event_ms), 0) AS m FROM events WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                last_ev_ms = max(int(last_ev["m"] or 0), int(run["virtual_ms"]))
+                if new_virtual - last_ev_ms >= 60_000 and cursor < len(pkts) + 250:
+                    bg_ms = last_ev_ms + 60_000
+                    _emit_next_background_packet(
+                        conn,
+                        run_id=run_id,
+                        bg_index=cursor - len(pkts),
+                        event_ms=bg_ms,
+                        real_ts=ts,
+                        keys_dir=keys_dir,
+                        passphrase=passphrase,
+                    )
+                    cursor += 1
+                    new_virtual = max(new_virtual, bg_ms)
 
         conn.execute(
             "UPDATE runs SET cursor = ?, virtual_ms = ?, state = ? WHERE id = ?",
@@ -395,7 +499,8 @@ def control_run(
     sched = conn.execute("SELECT * FROM simulation_scheduler WHERE run_id = ?", (run_id,)).fetchone()
 
     if action == "play":
-        if run["state"] == "finished":
+        include_bg = bool(sched["include_background"]) if sched else True
+        if run["state"] == "finished" and not include_bg:
             return {"status": "finished", "cursor": int(run["cursor"])}
         conn.execute("UPDATE runs SET state = 'playing' WHERE id = ?", (run_id,))
         conn.execute("UPDATE simulation_scheduler SET last_tick_real_ms = ? WHERE run_id = ?", (ts, run_id))
@@ -416,7 +521,13 @@ def control_run(
         return {"state": new_st}
 
     if action == "step":
-        return step_run_once(conn, run_id, keys_dir=keys_dir, passphrase=passphrase)
+        return step_run_once(
+            conn,
+            run_id,
+            keys_dir=keys_dir,
+            passphrase=passphrase,
+            allow_background_step=True,
+        )
 
     if action == "run_all":
         delivered = 0

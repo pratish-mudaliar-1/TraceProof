@@ -666,6 +666,60 @@ def build_renewed_alert_packet(
     return raw, sig, key_id
 
 
+def build_background_tick_packet(
+    *,
+    run_id: str,
+    bg_index: int,
+    seq_by_source: dict[str, int],
+    event_ms: int,
+    keys_dir: Path | None = None,
+    passphrase: str | None = None,
+) -> tuple[str, str, int, bytes, bytes, str]:
+    """Build a deterministic signed routine background monitoring event.
+
+    Returns (source_id, key_id, seq, raw_bytes, signature_bytes, label).
+    """
+    cycle = bg_index % 3
+    if cycle == 0:
+        source_id = "db-collector"
+        action = "query_read"
+        asset = "DB-01"
+        details: dict[str, Any] = {"volume_mb": 6 + (bg_index % 14), "rows": 110 + (bg_index * 13) % 400}
+        label = "Background DB-01 routine query by U200"
+    elif cycle == 1:
+        source_id = "edr-collector"
+        action = "normal_read"
+        asset = "WS-12"
+        details = {"path": "/var/log/service.log", "bytes": 1024 + (bg_index % 5) * 512}
+        label = "Background WS-12 normal_read by U200"
+    else:
+        source_id = "id-collector"
+        action = "session_check"
+        asset = "identity"
+        details = {"status": "valid", "heartbeat": bg_index}
+        label = "Background U200 session check"
+
+    seq = int(seq_by_source.get(source_id, 1))
+    key_id = key_id_for_source(source_id)
+    uid = f"{run_id}-bg-{source_id}-{seq}-{bg_index}"
+    raw = _make_envelope(
+        run_id=run_id,
+        source_id=source_id,
+        key_id=key_id,
+        event_uid=uid,
+        seq=seq,
+        event_ms=event_ms,
+        actor="U200",
+        session_ref="S401",
+        host="WS-12",
+        asset=asset,
+        action=action,
+        details=details,
+    )
+    sig = sign_with_key(key_id, raw, keys_dir=keys_dir, passphrase=passphrase)
+    return source_id, key_id, seq, raw, sig, label
+
+
 def export_static_fixtures() -> Path:
     """Write deterministic scenario catalog metadata to fixtures/scenario_catalog.json."""
     fixtures_dir = BASE_DIR / "fixtures"

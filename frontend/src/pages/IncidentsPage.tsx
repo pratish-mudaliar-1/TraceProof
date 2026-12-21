@@ -220,6 +220,7 @@ export function IncidentsPage({
           nodes={incidentDetail.graph.nodes}
           edges={incidentDetail.graph.edges}
           selectedEventId={selectedEventId}
+          incidentStatus={inc.status}
           onSelectEvent={onSelectEvent}
           height={320}
         />

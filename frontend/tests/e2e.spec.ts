@@ -138,7 +138,18 @@ test.describe("TraceProof Dual-Context E2E", () => {
     await expect(analystPage.getByTestId("human-decision-banner")).toBeVisible();
     await expect(analystPage.getByTestId("kpi-accepted")).toContainText("7");
     await expect(analystPage.getByTestId("kpi-quarantined")).toContainText("0");
+    await expect(analystPage.getByTestId("incident-graph")).toHaveAttribute("data-approved", "false");
     await assertNoOverflow(analystPage);
+
+    // Pressing Play after event #7 continues streaming background telemetry past 7
+    await analystPage.getByRole("button", { name: "20×" }).click();
+    await analystPage.getByTestId("btn-play").click();
+    await expect(async () => {
+      const cnt = Number(await analystPage.getByTestId("kpi-accepted").textContent());
+      expect(cnt).toBeGreaterThan(7);
+    }).toPass({ timeout: 10_000 });
+    await analystPage.getByTestId("btn-pause").click();
+
     await analystPage.screenshot({
       path: path.join(shotsDir, "01-overview-1366x768.png"),
       fullPage: true,
@@ -215,9 +226,10 @@ test.describe("TraceProof Dual-Context E2E", () => {
     await analystPage.getByTestId("btn-followup-check").click();
     await expect(analystPage.getByTestId("followup-result").last()).toContainText("DENIED");
 
-    // Original events remain visible after containment
+    // Original events remain visible after containment & graph turns approved/teal
     await analystPage.getByRole("link", { name: /Incidents/i }).click();
     await expect(analystPage.getByText(/role_change/i).first()).toBeVisible();
+    await expect(analystPage.getByTestId("incident-graph")).toHaveAttribute("data-approved", "true");
 
     // Disconnected client recovery: abort snapshot temporarily -> OFFLINE, then restore -> recovers
     ignoreNetworkDropErrors = true;
