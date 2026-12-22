@@ -174,7 +174,12 @@ export function OverviewPage({
             )}
             {filteredEvents.map((ev) => {
               const fs = findingsByEvent.get(ev.id) ?? [];
-              const flagged = fs.some((f) => Boolean(f.reason?.is_outlier || f.reason?.matched));
+              const probeOutcome = ev.action === "access_check" || ev.action === "followup_access_check"
+                ? String(ev.details?.outcome ?? "")
+                : "";
+              const flagged =
+                fs.some((f) => Boolean(f.reason?.is_outlier || f.reason?.matched)) ||
+                probeOutcome === "allowed";
               const isSelected = ev.id === selectedEventId;
               return (
                 <button
@@ -202,7 +207,13 @@ export function OverviewPage({
                     </span>
                   </div>
                   <div style={{ fontWeight: 600, marginTop: 2 }}>
-                    {ev.actor} • {ev.action} <span style={{ color: "var(--muted)" }}>→ {ev.asset}</span>
+                    {ev.actor} • {ev.action}{" "}
+                    {probeOutcome && (
+                      <span style={{ color: probeOutcome === "allowed" ? "#ff77b3" : "#4be0c6" }}>
+                        [{probeOutcome.toUpperCase()}]
+                      </span>
+                    )}{" "}
+                    <span style={{ color: "var(--muted)" }}>→ {ev.asset}</span>
                   </div>
                   <div style={{ fontSize: 11, color: "var(--muted)" }}>
                     Session {ev.session_ref} • Host {ev.host}

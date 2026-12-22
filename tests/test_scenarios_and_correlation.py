@@ -9,7 +9,7 @@ from backend.crypto import key_id_for_source, sign_with_key
 from backend.db import read_tx, write_tx
 from backend.ingestion import ingest_packet
 from backend.scenarios import _make_envelope, utc_hm
-from backend.simulator import control_run, create_run, inject_threat_into_run
+from backend.simulator import control_run, create_run, inject_threat_into_run, tick_playing_runs
 
 
 def _run_all_scenario(db_path: Path, keys_dir: Path, scenario: str, step_mode: bool = True) -> dict:
@@ -200,5 +200,34 @@ def test_clean_baseline_and_on_demand_threat_injection(env_paths: tuple[Path, Pa
         assert gap_after["status"] == "filled"
         inc3 = conn.execute("SELECT risk FROM incidents WHERE run_id = ?", (run3["id"],)).fetchone()
         assert float(inc3["risk"]) == 98.0
+
+
+def test_ongoing_feed_at_1x_and_attacker_probes(env_paths: tuple[Path, Path]) -> None:
+    db_path, keys_dir = env_paths
+    pw = "test-key-passphrase"
+    analyst = {"id": "u-analyst", "username": "analyst", "role": "analyst"}
+    with write_tx(db_path) as conn:
+        run = create_run(conn, scenario="clean_baseline", auto_pause_at_review=False, keys_dir=keys_dir, passphrase=pw)
+        rid = run["id"]
+        control_run(conn, run_id=rid, action="run_all", actor_user=analyst, keys_dir=keys_dir, passphrase=pw)
+        inject_threat_into_run(conn, run_id=rid, threat_id="full_attack_chain", actor_user=analyst, keys_dir=keys_dir, passphrase=pw)
+        control_run(conn, run_id=rid, action="play", actor_user=analyst, keys_dir=keys_dir, passphrase=pw)
+
+        inc_before = conn.execute("SELECT version FROM incidents WHERE run_id = ?", (rid,)).fetchone()["version"]
+        # Simulate multiple 1x ticks totaling > 2.5 real seconds (75,000+ virtual ms -> > 1 simulated minute)
+        for _ in range(4):
+            conn.execute("UPDATE simulation_scheduler SET last_tick_real_ms = last_tick_real_ms - 800 WHERE run_id = ?", (rid,))
+            tick_playing_runs(conn, keys_dir=keys_dir, passphrase=pw)
+
+        # Feed kept running past injected events without pausing, and emitted ongoing probe(s)
+        run_after = conn.execute("SELECT state FROM runs WHERE id = ?", (rid,)).fetchone()
+        assert run_after["state"] == "playing"
+        probes = conn.execute("SELECT details_json FROM events WHERE run_id = ? AND action = 'access_check'", (rid,)).fetchall()
+        assert len(probes) >= 1
+        assert '"outcome":"allowed"' in probes[0]["details_json"]
+        # Incident version must NOT bump from probe traffic (so pending approvals stay valid)
+        inc_after = conn.execute("SELECT version FROM incidents WHERE run_id = ?", (rid,)).fetchone()["version"]
+        assert inc_after == inc_before
+
 
 

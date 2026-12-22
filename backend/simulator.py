@@ -10,7 +10,7 @@ from typing import Any
 
 from backend.audit import append_audit
 from backend.config import ANCHOR_VIRTUAL_MS, DEFAULT_DETECTOR_SETTINGS, settings
-from backend.crypto import canonical_json_bytes, sha3_256_hex
+from backend.crypto import canonical_json_bytes, key_id_for_source, sha3_256_hex, sign_with_key
 from backend.db import now_ms
 from backend.ingestion import ingest_packet
 from backend.lifecycle import expire_pending_approvals, run_health_check
@@ -20,6 +20,7 @@ from backend.scenarios import (
     SCENARIO_IDS,
     THREAT_IDS,
     PlannedPacket,
+    _make_envelope,
     build_background_tick_packet,
     build_followup_access_packet,
     build_renewed_alert_packet,
@@ -104,7 +105,7 @@ def create_run(
     seed: int = 42,
     include_background: bool | None = None,
     step_mode: bool | None = None,
-    auto_pause_at_review: bool = True,
+    auto_pause_at_review: bool = False,
     actor_username: str = "system",
     keys_dir: Path | None = None,
     passphrase: str | None = None,
@@ -250,6 +251,61 @@ def _emit_next_background_packet(
     seq_map = {r["source_id"]: int(r["next_expected_seq"]) for r in stream_rows}
     for sid in ("id-collector", "edr-collector", "db-collector"):
         seq_map.setdefault(sid, 1)
+
+    # If an uncontained or recently contained incident exists, alternate live attacker probes with background traffic
+    active_inc = conn.execute(
+        "SELECT id, case_key, status FROM incidents WHERE run_id = ? AND status IN ('open', 'review', 'contained') ORDER BY updated_at DESC LIMIT 1",
+        (run_id,),
+    ).fetchone()
+    if active_inc and (bg_index % 2 == 0):
+        parts = active_inc["case_key"].split(":", 2)
+        att_actor = parts[1] if len(parts) > 1 else "U102"
+        att_sess = parts[2] if len(parts) > 2 else "S501"
+        res_rows = conn.execute("SELECT target, state FROM resources WHERE run_id = ?", (run_id,)).fetchall()
+        res_map = {r["target"]: r["state"] for r in res_rows}
+        sess_st = res_map.get(att_sess, "active")
+        host_st = res_map.get("WS-07", "active")
+        blocked = sess_st != "active" or host_st != "active"
+        outcome = "denied" if blocked else "allowed"
+        reason = (
+            f"Blocked by containment ({att_sess}={sess_st}, WS-07={host_st})"
+            if blocked
+            else f"Ongoing attacker probe succeeded ({att_sess}={sess_st}, WS-07={host_st} still uncontained)"
+        )
+        source_id = "db-collector"
+        key_id = key_id_for_source(source_id)
+        seq = seq_map[source_id]
+        raw = _make_envelope(
+            run_id=run_id,
+            source_id=source_id,
+            key_id=key_id,
+            event_uid=f"{run_id}-probe-{seq}-{bg_index}",
+            seq=seq,
+            event_ms=event_ms,
+            actor=att_actor,
+            session_ref=att_sess,
+            host="WS-07",
+            asset="DB-02",
+            action="access_check",
+            details={
+                "probe": "ongoing_exfiltration_attempt",
+                "outcome": outcome,
+                "policy_reason": reason,
+                "session_state_observed": sess_st,
+                "host_state_observed": host_st,
+            },
+        )
+        sig = sign_with_key(key_id, raw, keys_dir=keys_dir, passphrase=passphrase)
+        res = ingest_packet(
+            conn,
+            run_id=run_id,
+            channel=source_id,
+            key_hint=key_id,
+            raw_bytes=raw,
+            signature_bytes=sig,
+            received_at=real_ts,
+        )
+        return {"label": f"Ongoing attacker probe ({outcome.upper()})", "ingest_result": res}
 
     source_id, key_id, _seq, raw, sig, label = build_background_tick_packet(
         run_id=run_id,
@@ -435,14 +491,14 @@ def tick_playing_runs(
             if not include_bg:
                 new_state = "finished"
             else:
-                # Continuous background telemetry monitoring (1 routine event per simulated minute, capped at 250 total)
+                # Continuous live telemetry stream (1 event per 60,000 virtual ms across ALL speeds 1x/5x/20x)
                 last_ev = conn.execute(
                     "SELECT COALESCE(MAX(event_ms), 0) AS m FROM events WHERE run_id = ?",
                     (run_id,),
                 ).fetchone()
-                last_ev_ms = max(int(last_ev["m"] or 0), int(run["virtual_ms"]))
-                if new_virtual - last_ev_ms >= 60_000 and cursor < len(pkts) + 250:
-                    bg_ms = last_ev_ms + 60_000
+                last_actual_ev_ms = int(last_ev["m"] or 0)
+                if new_virtual - last_actual_ev_ms >= 60_000:
+                    bg_ms = max(last_actual_ev_ms + 60_000, new_virtual)
                     _emit_next_background_packet(
                         conn,
                         run_id=run_id,

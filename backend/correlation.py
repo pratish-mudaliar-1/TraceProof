@@ -177,8 +177,17 @@ def build_episode_graph_and_score(
     )
 
     chain_event_ids = {int(ev["id"]): st for st, ev in best_chain}
+    # Keep graph readable when continuous access_check probes stream: show only the latest access_check node
+    latest_probe_id: int | None = None
+    for ev in reversed(ordered):
+        if ev["action"] == "access_check":
+            latest_probe_id = int(ev["id"])
+            break
+
     for ev in ordered:
         eid = int(ev["id"])
+        if ev["action"] == "access_check" and eid != latest_probe_id:
+            continue
         st = _event_stage(findings_by_event.get(eid, []))
         if ev["host"]:
             g.add_node(f"host:{ev['host']}", kind="host", label=ev["host"], verified=True)

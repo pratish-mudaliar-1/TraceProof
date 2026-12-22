@@ -17,7 +17,7 @@ class CreateRunRequest(BaseModel):
     seed: int = Field(default=42)
     include_background: bool | None = None
     step_mode: bool | None = None
-    auto_pause_at_review: bool = True
+    auto_pause_at_review: bool = False
 
 
 class InjectThreatRequest(BaseModel):

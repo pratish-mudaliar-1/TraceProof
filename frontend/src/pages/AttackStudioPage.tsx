@@ -56,7 +56,7 @@ export function AttackStudioPage({
         scenario: "clean_baseline",
         step_mode: false,
         include_background: true,
-        auto_pause_at_review: true,
+        auto_pause_at_review: false,
       });
       await api.control(run.id, { action: "play" });
       onSelectRun(run.id);
@@ -73,6 +73,9 @@ export function AttackStudioPage({
     setError(null);
     try {
       const res = await api.injectThreat(snapshot.run.id, threatId, sessionRef);
+      if (snapshot.run.state !== "playing") {
+        await api.control(snapshot.run.id, { action: "play" });
+      }
       setLastThreatId(threatId);
       setLastResult(res.packets);
       onRefresh();
@@ -92,10 +95,11 @@ export function AttackStudioPage({
         scenario: "clean_baseline",
         step_mode: false,
         include_background: true,
-        auto_pause_at_review: true,
+        auto_pause_at_review: false,
       });
       await api.control(created.id, { action: "run_all" });
       const res = await api.injectThreat(created.id, threat.id, "S501");
+      await api.control(created.id, { action: "play" });
       setLastThreatId(threat.id);
       setLastResult(res.packets);
       onSelectRun(created.id);

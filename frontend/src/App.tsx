@@ -215,7 +215,7 @@ export function App() {
       scenario: snapshot.run.scenario,
       step_mode: Boolean(snapshot.scheduler?.step_mode),
       include_background: Boolean(snapshot.scheduler?.include_background ?? 1),
-      auto_pause_at_review: Boolean(snapshot.scheduler?.auto_pause_at_review ?? 1),
+      auto_pause_at_review: Boolean(snapshot.scheduler?.auto_pause_at_review ?? 0),
     });
     setSelectedEventId(null);
     setActiveRunId(created.id);

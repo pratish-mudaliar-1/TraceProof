@@ -38,7 +38,7 @@ export function SimulationPage({
         scenario: scenarioId,
         step_mode: stepMode,
         include_background: !stepMode,
-        auto_pause_at_review: true,
+        auto_pause_at_review: false,
       });
       onSelectRun(created.id);
       onRefresh();
