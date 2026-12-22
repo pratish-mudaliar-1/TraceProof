@@ -256,11 +256,41 @@ make doctor
 ### 3. Run the Offline Demo (`http://127.0.0.1:8000`)
 ```bash
 make demo
-# Windows:
+# Windows PowerShell:
 # .\.venv\Scripts\python.exe -m backend.cli demo-info
 # .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
-Open two independent browser contexts at `http://127.0.0.1:8000` (normal window for `analyst`, private/incognito window for `reviewer`). Generated local passwords are printed by `demo-info` and saved in `runtime/local_credentials.json`. For the timed walkthrough script, see [docs/DEMO.md](docs/DEMO.md).
+
+#### Demo Accounts & Role Credentials
+Every installation generates **random local passwords once** during `setup` (stored in SQLite as **Argon2id** hashes and saved privately in `runtime/local_credentials.json`, never committed to Git). Running `make demo` or `backend.cli demo-info` prints the exact credentials for your machine:
+
+| Role | Username | Password Source | Permissions |
+| :--- | :--- | :--- | :--- |
+| **Analyst** | `analyst` | Generated at `setup` -> printed by `demo-info` | Control simulation runs, inspect telemetry/graphs, submit containment/recovery/dismissal proposals, resolve cases, export reports |
+| **Reviewer** | `reviewer` | Generated at `setup` -> printed by `demo-info` | Inspect evidence & canonical plan digests, **Approve / Reject / Request More Evidence** (with fresh password confirmation); cannot self-approve own requests |
+| **Auditor** | `auditor` | Generated at `setup` -> printed by `demo-info` | Strictly read-only access to telemetry, cases, approvals history, audit chain verification, and report downloads |
+
+To view your local passwords at any time:
+```bash
+# Linux / macOS
+.venv/bin/python -m backend.cli demo-info
+
+# Windows PowerShell
+.\.venv\Scripts\python.exe -m backend.cli demo-info
+```
+Example output:
+```text
+============================================================
+  TraceProof Local Defensive Incident Simulator
+  SIMULATION • LOCAL DATA  |  http://127.0.0.1:8000
+============================================================
+  Sign-in accounts (use normal window for analyst, private window for reviewer):
+    - analyst    username: analyst    password: <randomly-generated-at-setup>
+    - reviewer   username: reviewer   password: <randomly-generated-at-setup>
+    - auditor    username: auditor    password: <randomly-generated-at-setup>
+============================================================
+```
+Open two independent browser contexts at `http://127.0.0.1:8000` (a normal browser window signed in as `analyst`, and a Private/Incognito window signed in as `reviewer`) so both roles stay authenticated simultaneously. For the timed 3-minute walkthrough, see [docs/DEMO.md](docs/DEMO.md).
 
 ### 4. Offline Report & Audit Verification
 ```bash
@@ -304,7 +334,7 @@ All checks were executed against disposable databases and generated keys; full c
 | Check | Result | Scope |
 | :--- | :--- | :--- |
 | `backend.cli doctor` | **Passed** | ML-DSA-65 (`3,309B` sig + reload), IsolationForest (`[12,2,6]` outlier, `[0,13,1]` inlier), audit chain `VALID` |
-| `pytest -v tests` | **9 passed, 0 failed** | All 9 scenarios, crypto/schema rejections, DB triggers, 15m exact boundary, RBAC, 410 expiry, 409 stale, threaded approve/reject race, recovery, audit & report verification |
+| `pytest -v tests` | **10 passed, 0 failed** | All 9 scenarios, continuous background stream, crypto/schema rejections, DB triggers, 15m exact boundary, RBAC, 410 expiry, 409 stale, threaded approve/reject race, recovery, audit & report verification |
 | `tsc --noEmit` & `eslint src` | **0 errors, 0 warnings** | Strict TypeScript & React hooks/linting |
 | `vitest --run` | **2 passed, 0 failed** | Time formatting (UTC/IST) & drawer rendering |
 | `playwright test` (headless & `--headed`) | **1 passed, 0 failed** | Dual-context (`analyst` + `reviewer`), rejection vs approval follow-ups, offline recovery, server restart persistence, recovery review, report download & verification, `1366×768` & `390×844` layout |
