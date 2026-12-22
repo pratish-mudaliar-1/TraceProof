@@ -35,7 +35,7 @@ TraceProof demonstrates how separate identity, endpoint, and database telemetry 
 | **Episode Correlation** | **NetworkX** directed graph links ordered subsequences (`anomalous_login -> admin_grant -> bulk_read`) within a `15`-minute inclusive window per `(actor, session_ref)`. |
 | **Two-Person Authorization** | Server-enforced RBAC (`analyst`, `reviewer`, `auditor`), Argon2id passwords, HttpOnly SameSite cookies, CSRF tokens, `120`s real-time approval expiry, and atomic `BEGIN IMMEDIATE` execution. |
 | **Tamper-Evident Audit & Reports** | Global **SHA3-256** audit hash chain with signed **ML-DSA-65** checkpoints, plus downloadable `PDF + manifest.json + manifest.sig + evidence` ZIP bundles with offline verification. |
-| **Operations Workspace** | Single-origin React + TypeScript dark workspace (`#0B0B0D` / `#1A1A20` / `#ED1B76` / `#1FB59C`) with `@xyflow/react` attack graphs, Apache ECharts timelines, WebSocket streaming + polling fallback, and locally bundled Inter / JetBrains Mono fonts. |
+| **Operations Workspace** | Single-origin React + TypeScript dark workspace (`#0B0B0D` / `#1A1A20` / `#ED1B76` / `#1FB59C`) with a **Clean Normal Baseline** default mode, an interactive **Attack Studio** window (on-demand threat injection buttons + comparison matrix), click-anywhere `@xyflow/react` attack graphs, Apache ECharts timelines, WebSocket streaming + polling fallback, and locally bundled Inter / JetBrains Mono fonts. |
 
 ---
 
@@ -320,7 +320,7 @@ make e2e     # Runs Playwright dual-browser E2E suite
 All endpoints live under `/api/v1` (plus interactive OpenAPI docs at `http://127.0.0.1:8000/docs`) and authenticated WebSocket `/ws/runs/{run_id}?after=cursor`:
 
 - **Health & Auth**: `GET /health`, `GET /me`, `GET /auth/status`, `POST /auth/login`, `POST /auth/logout`
-- **Simulation & Runs**: `GET /scenarios`, `GET /runs`, `POST /runs`, `GET /runs/{id}/snapshot`, `POST /runs/{id}/control`, `GET /compare`
+- **Simulation & Attack Studio**: `GET /scenarios`, `GET /threats`, `GET /runs`, `POST /runs`, `GET /runs/{id}/snapshot`, `POST /runs/{id}/control`, `POST /runs/{id}/threats`, `GET /compare`
 - **Telemetry & Evidence**: `POST /ingest`, `GET /runs/{id}/packets`, `GET /packets/{id}`, `POST /packets/{id}/reverify`, `GET /runs/{id}/events`, `GET /runs/{id}/findings`, `GET /runs/{id}/resources`, `GET /runs/{id}/alerts`, `GET /runs/{id}/metrics`, `GET /runs/{id}/outbox`
 - **Incidents & Approvals**: `GET /runs/{id}/incidents`, `GET /incidents/{id}`, `POST /incidents/{id}/notes`, `POST /incidents/{id}/proposals`, `POST /incidents/{id}/resolve`, `GET /approvals`, `GET /approvals/{id}`, `POST /approvals/{id}/decision`, `POST /approvals/{id}/cancel`
 - **Audit & Reports**: `GET /runs/{id}/audit`, `GET /audit/verify`, `POST /audit/checkpoints`, `GET /audit/checkpoints/{id}/download`, `POST /incidents/{id}/reports`, `GET /reports/{id}/download`, `POST /reports/verify`, `GET /trust-keys`
@@ -334,7 +334,7 @@ All checks were executed against disposable databases and generated keys; full c
 | Check | Result | Scope |
 | :--- | :--- | :--- |
 | `backend.cli doctor` | **Passed** | ML-DSA-65 (`3,309B` sig + reload), IsolationForest (`[12,2,6]` outlier, `[0,13,1]` inlier), audit chain `VALID` |
-| `pytest -v tests` | **10 passed, 0 failed** | All 9 scenarios, continuous background stream, crypto/schema rejections, DB triggers, 15m exact boundary, RBAC, 410 expiry, 409 stale, threaded approve/reject race, recovery, audit & report verification |
+| `pytest -v tests` | **11 passed, 0 failed** | Clean baseline + on-demand threat injection, all 9 attack presets, continuous background stream, crypto/schema rejections, DB triggers, 15m exact boundary, RBAC, 410 expiry, 409 stale, threaded approve/reject race, recovery, audit & report verification |
 | `tsc --noEmit` & `eslint src` | **0 errors, 0 warnings** | Strict TypeScript & React hooks/linting |
 | `vitest --run` | **2 passed, 0 failed** | Time formatting (UTC/IST) & drawer rendering |
 | `playwright test` (headless & `--headed`) | **1 passed, 0 failed** | Dual-context (`analyst` + `reviewer`), rejection vs approval follow-ups, offline recovery, server restart persistence, recovery review, report download & verification, `1366×768` & `390×844` layout |

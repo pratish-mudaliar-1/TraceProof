@@ -131,12 +131,26 @@ test.describe("TraceProof Dual-Context E2E", () => {
     await signIn(analystPage, "analyst");
     await signIn(reviewerPage, "reviewer");
 
-    // 1. Run original complete chain in Simulation tab
-    await analystPage.getByRole("link", { name: /Simulation/i }).click();
-    await analystPage.getByTestId("btn-run-all").click();
-    await analystPage.getByRole("link", { name: /Overview/i }).click();
+    // 1. Default run starts in Clean Normal Baseline: pressing Play streams normal events with ZERO threats
+    await analystPage.getByRole("button", { name: "20×" }).click();
+    await analystPage.getByTestId("btn-play").click();
+    await expect(async () => {
+      const cnt = Number(await analystPage.getByTestId("kpi-accepted").textContent());
+      expect(cnt).toBeGreaterThanOrEqual(4);
+    }).toPass({ timeout: 10_000 });
+    await expect(analystPage.getByTestId("kpi-cases")).toContainText("0");
+    await expect(analystPage.getByTestId("kpi-quarantined")).toContainText("0");
+    await expect(analystPage.getByTestId("human-decision-banner")).toHaveCount(0);
+
+    // 1b. Open Attack Studio, verify comparison matrix, and inject Full 3-Stage Exfiltration Chain live!
+    await analystPage.getByTestId("btn-open-attack-studio").click();
+    await expect(analystPage.getByText(/Normal Operations Active/i)).toBeVisible();
+    await expect(analystPage.getByText(/Threat Comparison Matrix/i)).toBeVisible();
+    await analystPage.getByTestId("btn-inject-full_attack_chain").click();
+    await expect(analystPage.getByTestId("threat-injection-result")).toBeVisible();
+
+    await analystPage.getByLabel("Workspace sections").getByRole("link", { name: /Overview/i }).click();
     await expect(analystPage.getByTestId("human-decision-banner")).toBeVisible();
-    await expect(analystPage.getByTestId("kpi-accepted")).toContainText("7");
     await expect(analystPage.getByTestId("kpi-quarantined")).toContainText("0");
     await expect(analystPage.getByTestId("incident-graph")).toHaveAttribute("data-approved", "false");
     // Click an actor/session node and an edge in the graph to confirm full click-to-inspect works
@@ -146,9 +160,7 @@ test.describe("TraceProof Dual-Context E2E", () => {
     await expect(analystPage.getByTestId("graph-inspector-panel")).toContainText("Graph Link:");
     await assertNoOverflow(analystPage);
 
-    // Pressing Play after event #7 continues streaming background telemetry past 7
-    await analystPage.getByRole("button", { name: "20×" }).click();
-    await analystPage.getByTestId("btn-play").click();
+    // Keep streaming background telemetry past injected events when Play is active
     await expect(async () => {
       const cnt = Number(await analystPage.getByTestId("kpi-accepted").textContent());
       expect(cnt).toBeGreaterThan(7);

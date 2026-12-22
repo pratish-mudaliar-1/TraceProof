@@ -13,11 +13,16 @@ class LoginRequest(BaseModel):
 
 
 class CreateRunRequest(BaseModel):
-    scenario: str = Field(default="original_chain", min_length=1, max_length=64)
+    scenario: str = Field(default="clean_baseline", min_length=1, max_length=64)
     seed: int = Field(default=42)
     include_background: bool | None = None
     step_mode: bool | None = None
     auto_pause_at_review: bool = True
+
+
+class InjectThreatRequest(BaseModel):
+    threat_id: str = Field(min_length=1, max_length=64)
+    session_ref: str = Field(default="S501", min_length=1, max_length=32)
 
 
 class ControlRunRequest(BaseModel):

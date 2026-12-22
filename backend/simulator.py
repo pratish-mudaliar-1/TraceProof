@@ -18,11 +18,13 @@ from backend.ml import get_baseline_model
 from backend.scenarios import (
     SCENARIO_CATALOG,
     SCENARIO_IDS,
+    THREAT_IDS,
     PlannedPacket,
     build_background_tick_packet,
     build_followup_access_packet,
     build_renewed_alert_packet,
     build_scenario_packets,
+    build_threat_injection_packets,
     utc_hm,
 )
 
@@ -98,7 +100,7 @@ def _get_planned_packets(
 def create_run(
     conn: sqlite3.Connection,
     *,
-    scenario: str = "original_chain",
+    scenario: str = "clean_baseline",
     seed: int = 42,
     include_background: bool | None = None,
     step_mode: bool | None = None,
@@ -733,3 +735,143 @@ def control_run(
         return {"state": "archived", "cancelled_approvals": len(pending)}
 
     raise ValueError(f"Unsupported control action: {action}")
+
+
+def inject_threat_into_run(
+    conn: sqlite3.Connection,
+    *,
+    run_id: str,
+    threat_id: str,
+    actor_user: dict[str, Any],
+    session_ref: str = "S501",
+    keys_dir: Path | None = None,
+    passphrase: str | None = None,
+) -> dict[str, Any]:
+    """Inject an on-demand signed (or tampered/spoofed) threat sequence into a running baseline."""
+    if actor_user["role"] == "auditor":
+        raise PermissionError("Read-only auditor cannot inject simulated threats")
+    if threat_id not in THREAT_IDS:
+        raise ValueError(f"Unknown threat_id: {threat_id}")
+
+    ts = now_ms()
+    expire_pending_approvals(conn, ts)
+
+    run = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+    if not run:
+        raise KeyError("Run not found")
+    if run["state"] == "archived":
+        raise ValueError("Cannot inject threats into an archived run")
+
+    stream_rows = conn.execute(
+        "SELECT source_id, next_expected_seq FROM streams WHERE run_id = ?",
+        (run_id,),
+    ).fetchall()
+    seq_map = {r["source_id"]: int(r["next_expected_seq"]) for r in stream_rows}
+    for sid in ("id-collector", "edr-collector", "db-collector"):
+        seq_map.setdefault(sid, 1)
+
+    # Ensure target session resource exists (default S501 is seeded; if custom session like S503, seed it)
+    existing_sess = conn.execute(
+        "SELECT target FROM resources WHERE run_id = ? AND target = ?",
+        (run_id, session_ref),
+    ).fetchone()
+    if not existing_sess:
+        conn.execute(
+            "INSERT INTO resources(run_id, target, state, version) VALUES (?, ?, 'active', 1)",
+            (run_id, session_ref),
+        )
+        conn.execute(
+            """
+            INSERT INTO resource_history(run_id, target, resource_version, prev_state, new_state, changed_by, reason, approval_id, changed_at)
+            VALUES (?, ?, 1, NULL, 'active', 'seed', 'Session initialized for simulated threat', NULL, ?)
+            """,
+            (run_id, session_ref, ts),
+        )
+
+    last_ev = conn.execute(
+        "SELECT COALESCE(MAX(event_ms), 0) AS m FROM events WHERE run_id = ?",
+        (run_id,),
+    ).fetchone()
+    base_event_ms = max(int(run["virtual_ms"]) + 60_000, int(last_ev["m"] or 0) + 60_000, utc_hm(2, 3))
+
+    pkts, late_archive_pkt = build_threat_injection_packets(
+        run_id=run_id,
+        threat_id=threat_id,
+        base_event_ms=base_event_ms,
+        seq_by_source=seq_map,
+        session_ref=session_ref,
+        keys_dir=keys_dir,
+        passphrase=passphrase,
+    )
+
+    results: list[dict[str, Any]] = []
+    max_event_ms = int(run["virtual_ms"])
+    for p in pkts:
+        max_event_ms = max(max_event_ms, p.deliver_at_ms)
+        if p.archive_raw_bytes and p.archive_signature and p.archive_source_id and p.archive_seq and p.archive_key_id:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO archive_copies(id, run_id, source_id, seq, key_id, raw, signature, retrieved, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    f"arc-{uuid.uuid4().hex[:10]}",
+                    run_id,
+                    p.archive_source_id,
+                    p.archive_seq,
+                    p.archive_key_id,
+                    p.archive_raw_bytes,
+                    p.archive_signature,
+                    ts,
+                ),
+            )
+        res = ingest_packet(
+            conn,
+            run_id=run_id,
+            channel=p.channel,
+            key_hint=p.key_hint,
+            raw_bytes=p.raw_bytes,
+            signature_bytes=p.signature,
+            received_at=ts,
+        )
+        results.append({"label": p.label, **res})
+
+    if late_archive_pkt is not None:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO archive_copies(id, run_id, source_id, seq, key_id, raw, signature, retrieved, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+            """,
+            (
+                f"arc-{uuid.uuid4().hex[:10]}",
+                run_id,
+                late_archive_pkt.channel,
+                seq_map["edr-collector"],
+                late_archive_pkt.key_hint,
+                late_archive_pkt.raw_bytes,
+                late_archive_pkt.signature,
+                ts,
+            ),
+        )
+
+    conn.execute("UPDATE runs SET virtual_ms = ? WHERE id = ?", (max_event_ms, run_id))
+    append_audit(
+        conn,
+        run_id=run_id,
+        actor=actor_user["username"],
+        verb="simulation.threat_injected",
+        object_id=threat_id,
+        body={"threat_id": threat_id, "session_ref": session_ref, "packets": len(results)},
+        at_ms=ts,
+    )
+    conn.execute(
+        "INSERT INTO outbox(run_id, topic, payload_json, at_ms) VALUES (?, 'threat', ?, ?)",
+        (run_id, canonical_json_bytes({"threat_id": threat_id, "packets": len(results)}).decode("utf-8"), ts),
+    )
+
+    return {
+        "threat_id": threat_id,
+        "run_id": run_id,
+        "session_ref": session_ref,
+        "packets": results,
+    }

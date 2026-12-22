@@ -30,6 +30,17 @@ def utc_hm(hour: int, minute: int, second: int = 0) -> int:
 
 SCENARIO_CATALOG: list[dict[str, Any]] = [
     {
+        "id": "clean_baseline",
+        "name": "0. Normal Operations (Clean Baseline — No Threats)",
+        "short": "Routine authorized telemetry only; zero threats unless you inject one",
+        "description": (
+            "Streams routine baseline logins ([0,10,1]), normal file reads, and small database "
+            "queries by U200/U201. Zero anomalies, zero alerts, and zero incidents occur unless "
+            "you trigger a simulated threat from the Attack Studio."
+        ),
+        "default_step_mode": False,
+    },
+    {
         "id": "original_chain",
         "name": "1. Original Complete Chain (Judge Walkthrough)",
         "short": "Complete 9-minute cross-source chain (02:03 login -> 02:06 admin -> 02:12 bulk read)",
@@ -262,6 +273,57 @@ def build_scenario_packets(
         packets.append(pkt)
         idx += 1
         return pkt
+
+    if scenario_id == "clean_baseline":
+        add_pkt(
+            deliver_at_ms=utc_hm(1, 55),
+            source_id="id-collector",
+            event_ms=utc_hm(1, 55),
+            actor="U200",
+            session_ref="S401",
+            host="WS-12",
+            asset="identity",
+            action="login",
+            details={"recent_failures": 0, "hour_utc": 10, "device_count": 1, "auth_method": "sso"},
+            label="U200 routine sign-in [0, 10, 1]",
+        )
+        add_pkt(
+            deliver_at_ms=utc_hm(1, 58),
+            source_id="db-collector",
+            event_ms=utc_hm(1, 58),
+            actor="U200",
+            session_ref="S401",
+            host="WS-12",
+            asset="DB-01",
+            action="query_read",
+            details={"volume_mb": 12, "rows": 240},
+            label="U200 routine DB-01 query (12 MB)",
+        )
+        add_pkt(
+            deliver_at_ms=utc_hm(2, 1),
+            source_id="id-collector",
+            event_ms=utc_hm(2, 1),
+            actor="U201",
+            session_ref="S402",
+            host="WS-12",
+            asset="identity",
+            action="login",
+            details={"recent_failures": 0, "hour_utc": 11, "device_count": 1, "auth_method": "sso"},
+            label="U201 routine sign-in [0, 11, 1]",
+        )
+        add_pkt(
+            deliver_at_ms=utc_hm(2, 4),
+            source_id="edr-collector",
+            event_ms=utc_hm(2, 4),
+            actor="U200",
+            session_ref="S401",
+            host="WS-12",
+            asset="WS-12",
+            action="normal_read",
+            details={"path": "/var/app/readme.txt", "bytes": 4096},
+            label="U200 routine WS-12 normal_read",
+        )
+        return packets
 
     if scenario_id == "routine_login_only":
         add_pkt(
@@ -718,6 +780,312 @@ def build_background_tick_packet(
     )
     sig = sign_with_key(key_id, raw, keys_dir=keys_dir, passphrase=passphrase)
     return source_id, key_id, seq, raw, sig, label
+
+
+THREAT_CATALOG: list[dict[str, Any]] = [
+    {
+        "id": "full_attack_chain",
+        "scenario_id": "original_chain",
+        "category": "Multi-Stage Attacks",
+        "name": "Full 3-Stage Exfiltration Chain",
+        "summary": "Anomalous login [12,2,6] -> WS-07 admin role_change -> 1,500 MB DB-02 bulk_read (9m span).",
+        "crypto_verdict": "All 3 packets accepted (valid ML-DSA-65)",
+        "detector_behavior": "IsolationForest (-0.0128) + rule_admin_grant + rule_bulk_read",
+        "correlation_behavior": "3/3 ordered stages in 15m window -> Complete verified attack graph",
+        "expected_risk": "98 (CRITICAL)",
+        "human_action": "Propose Revoke S501 & Isolate WS-07; requires separate Reviewer approval.",
+    },
+    {
+        "id": "anomalous_login_only",
+        "scenario_id": "routine_login_only",
+        "category": "Multi-Stage Attacks",
+        "name": "Anomalous Login Only (Stage 1)",
+        "summary": "Single U102 off-hours login with 12 failures and 6 devices, no privilege or DB follow-up.",
+        "crypto_verdict": "Accepted (valid ML-DSA-65)",
+        "detector_behavior": "IsolationForest outlier (-0.0128); no rule detectors triggered",
+        "correlation_behavior": "1/3 stage only; missing admin_grant & bulk_read gaps",
+        "expected_risk": "40 (MEDIUM)",
+        "human_action": "Monitor or investigate; low impact without escalation stages.",
+    },
+    {
+        "id": "admin_grant_only",
+        "scenario_id": "original_chain",
+        "category": "Multi-Stage Attacks",
+        "name": "Privilege Escalation Only (Stage 2)",
+        "summary": "Endpoint reports role_change granting admin on WS-07 without anomalous login or DB exfil.",
+        "crypto_verdict": "Accepted (valid ML-DSA-65)",
+        "detector_behavior": "Deterministic rule_admin_grant only (ML login model not involved)",
+        "correlation_behavior": "1/3 stage only; missing login & bulk_read gaps",
+        "expected_risk": "24 (LOW)",
+        "human_action": "Verify whether privilege change had an authorized ticket.",
+    },
+    {
+        "id": "tampered_endpoint_log",
+        "scenario_id": "tampered_endpoint",
+        "category": "Crypto & Integrity Attacks",
+        "name": "Tampered Endpoint Log (Post-Signing Edit)",
+        "summary": "Mutates endpoint role_change -> normal_read AFTER signing while keeping original signature.",
+        "crypto_verdict": "Endpoint quarantined as bad_signature (login & DB accepted)",
+        "detector_behavior": "Tampered packet blocked BEFORE ML/rules; DB bulk_read still flagged",
+        "correlation_behavior": "2/3 partial match + missing admin_grant gap + warning badge",
+        "expected_risk": "83 (CRITICAL, partial_with_warning)",
+        "human_action": "Investigate quarantine & retrieve pristine archive copy before deciding.",
+    },
+    {
+        "id": "replay_packet_attack",
+        "scenario_id": "replay_db_packet",
+        "category": "Crypto & Integrity Attacks",
+        "name": "Packet Replay Attack (Duplicate Submission)",
+        "summary": "Resubmits the exact previously accepted 1,500 MB bulk_read packet + valid signature.",
+        "crypto_verdict": "2nd submission quarantined as duplicate (caught by event_uid & seq)",
+        "detector_behavior": "Duplicate blocked from event ingestion; ML-DSA-65 alone cannot stop replay",
+        "correlation_behavior": "Incident risk & case version remain invariant under replay",
+        "expected_risk": "Unchanged (no inflation)",
+        "human_action": "Review duplicate alert in Evidence ledger.",
+    },
+    {
+        "id": "unknown_key_spoof",
+        "scenario_id": "unknown_source_key",
+        "category": "Crypto & Integrity Attacks",
+        "name": "Unknown / Rogue Key Spoof",
+        "summary": "Endpoint packet signed by an unpinned external ML-DSA-65 key (k-rogue-external-99).",
+        "crypto_verdict": "Quarantined as unknown_key (never reaches events table)",
+        "detector_behavior": "Rejected at key-pinning gate before schema/ML evaluation",
+        "correlation_behavior": "Flagged as integrity warning; never treated as support evidence",
+        "expected_risk": "Integrity warning only (or partial if other stages present)",
+        "human_action": "Inspect quarantine preview; verify key inventory.",
+    },
+    {
+        "id": "sequence_gap_attack",
+        "scenario_id": "sequence_gap_late",
+        "category": "Crypto & Integrity Attacks",
+        "name": "Sequence Gap (Missing Intermediate Record)",
+        "summary": "Emits seq=N+1 skipping seq=N (admin grant) to simulate dropped/withheld endpoint telemetry.",
+        "crypto_verdict": "Accepted seq=N+1; source_gaps flags seq=N as missing",
+        "detector_behavior": "Gap recorded in streams/source_gaps until missing seq arrives late",
+        "correlation_behavior": "Partial graph with missing stage gap; completes if late packet arrives",
+        "expected_risk": "83 -> 98 when late packet fills gap",
+        "human_action": "Inspect gap in Evidence; optionally trigger Late Arrival to restore chain.",
+    },
+    {
+        "id": "split_session_evasion",
+        "scenario_id": "split_session_s502",
+        "category": "Correlation & Evasion",
+        "name": "Cross-Session Split (S501 vs S502)",
+        "summary": "Login & admin grant occur in S501, while 1,500 MB bulk_read executes in separate session S502.",
+        "crypto_verdict": "All packets accepted (valid ML-DSA-65)",
+        "detector_behavior": "All 3 stage detectors fire across two distinct sessions",
+        "correlation_behavior": "Session boundary prevents false single-chain join; opens 2 separate cases",
+        "expected_risk": "75 (S501) & 38 (S502) instead of 98",
+        "human_action": "Review both session episodes separately.",
+    },
+    {
+        "id": "expired_window_evasion",
+        "scenario_id": "expired_window_0238",
+        "category": "Correlation & Evasion",
+        "name": "Expired 15-Minute Correlation Window",
+        "summary": "Bulk read arrives +35 minutes after login, outside the 15-minute inclusive window.",
+        "crypto_verdict": "All packets accepted (valid ML-DSA-65)",
+        "detector_behavior": "All 3 detectors fire, but temporal distance exceeds 900,000 ms",
+        "correlation_behavior": "Window expiry blocks 3/3 match; marks expired_window_detected",
+        "expected_risk": "83 (CRITICAL, partial_with_warning)",
+        "human_action": "Inspect timeline gap before escalating.",
+    },
+    {
+        "id": "benign_maintenance",
+        "scenario_id": "benign_maintenance",
+        "category": "Benign / False Positive",
+        "name": "Authorized Off-Hours Maintenance (CHG-2026-441)",
+        "summary": "Valid signed off-hours login [3,2,4], admin grant, and backup export under change ticket.",
+        "crypto_verdict": "All packets accepted (valid ML-DSA-65)",
+        "detector_behavior": "IsolationForest flags off-hours outlier (-0.0128) + rules fire (false positive)",
+        "correlation_behavior": "3/3 stages match, with change_ticket=CHG-2026-441 in signed details",
+        "expected_risk": "98 (CRITICAL until reviewed)",
+        "human_action": "Analyst proposes Dismissal; Reviewer approves dismissal with 0 resource changes.",
+    },
+]
+
+THREAT_IDS = {t["id"] for t in THREAT_CATALOG}
+
+
+def build_threat_injection_packets(
+    *,
+    run_id: str,
+    threat_id: str,
+    base_event_ms: int,
+    seq_by_source: dict[str, int],
+    session_ref: str = "S501",
+    keys_dir: Path | None = None,
+    passphrase: str | None = None,
+) -> tuple[list[PlannedPacket], PlannedPacket | None]:
+    """Build signed packets for on-demand threat injection into an active run.
+
+    Returns (packets_to_ingest_now, optional_late_gap_packet_held_in_archive).
+    """
+    if threat_id not in THREAT_IDS:
+        raise ValueError(f"Unknown threat_id: {threat_id}")
+
+    counters = {
+        "id-collector": int(seq_by_source.get("id-collector", 1)) - 1,
+        "edr-collector": int(seq_by_source.get("edr-collector", 1)) - 1,
+        "db-collector": int(seq_by_source.get("db-collector", 1)) - 1,
+    }
+
+    def next_seq(src: str) -> int:
+        counters[src] += 1
+        return counters[src]
+
+    pkts: list[PlannedPacket] = []
+    late_archive_pkt: PlannedPacket | None = None
+    idx = 0
+
+    def mk_signed(
+        source_id: str,
+        event_ms: int,
+        action: str,
+        asset: str,
+        details: dict[str, Any],
+        label: str,
+        *,
+        sess: str = session_ref,
+        seq: int | None = None,
+    ) -> PlannedPacket:
+        nonlocal idx
+        s = seq if seq is not None else next_seq(source_id)
+        p = _sign_packet(
+            step_index=idx,
+            deliver_at_ms=event_ms,
+            run_id=run_id,
+            source_id=source_id,
+            seq=s,
+            event_ms=event_ms,
+            actor="U102",
+            session_ref=sess,
+            host="WS-07",
+            asset=asset,
+            action=action,
+            details=details,
+            label=label,
+            keys_dir=keys_dir,
+            passphrase=passphrase,
+            event_uid=f"{run_id}-inj-{threat_id}-{source_id}-{s}-{uuid.uuid4().hex[:6]}",
+        )
+        idx += 1
+        return p
+
+    if threat_id == "full_attack_chain":
+        pkts.append(mk_signed("id-collector", base_event_ms, "login", "identity", {"recent_failures": 12, "hour_utc": 2, "device_count": 6, "auth_method": "password"}, "U102 anomalous sign-in [12,2,6]"))
+        pkts.append(mk_signed("edr-collector", base_event_ms + 3 * 60_000, "role_change", "WS-07", {"granted_role": "admin", "target_account": "U102"}, "WS-07 role_change granting admin"))
+        pkts.append(mk_signed("db-collector", base_event_ms + 9 * 60_000, "bulk_read", "DB-02", {"volume_mb": 1500, "table": "customer_ledger", "rows": 420000}, "DB-02 bulk_read 1,500 MB"))
+
+    elif threat_id == "anomalous_login_only":
+        pkts.append(mk_signed("id-collector", base_event_ms, "login", "identity", {"recent_failures": 12, "hour_utc": 2, "device_count": 6, "auth_method": "password"}, "U102 anomalous sign-in [12,2,6]"))
+
+    elif threat_id == "admin_grant_only":
+        pkts.append(mk_signed("edr-collector", base_event_ms, "role_change", "WS-07", {"granted_role": "admin", "target_account": "U102"}, "WS-07 role_change granting admin"))
+
+    elif threat_id == "tampered_endpoint_log":
+        pkts.append(mk_signed("id-collector", base_event_ms, "login", "identity", {"recent_failures": 12, "hour_utc": 2, "device_count": 6, "auth_method": "password"}, "U102 anomalous sign-in [12,2,6]"))
+        edr_seq = next_seq("edr-collector")
+        edr_key = key_id_for_source("edr-collector")
+        uid = f"{run_id}-inj-tamper-{edr_seq}-{uuid.uuid4().hex[:6]}"
+        pristine_raw = _make_envelope(
+            run_id=run_id, source_id="edr-collector", key_id=edr_key, event_uid=uid,
+            seq=edr_seq, event_ms=base_event_ms + 3 * 60_000, actor="U102",
+            session_ref=session_ref, host="WS-07", asset="WS-07",
+            action="role_change", details={"granted_role": "admin", "target_account": "U102"},
+        )
+        pristine_sig = sign_with_key(edr_key, pristine_raw, keys_dir=keys_dir, passphrase=passphrase)
+        tampered_obj = json.loads(pristine_raw.decode("utf-8"))
+        tampered_obj["action"] = "normal_read"
+        pkts.append(
+            PlannedPacket(
+                step_index=idx,
+                deliver_at_ms=base_event_ms + 3 * 60_000,
+                channel="edr-collector",
+                key_hint=edr_key,
+                raw_bytes=canonical_json_bytes(tampered_obj),
+                signature=pristine_sig,
+                is_background=False,
+                label="Tampered endpoint packet (role_change -> normal_read)",
+                archive_raw_bytes=pristine_raw,
+                archive_signature=pristine_sig,
+                archive_source_id="edr-collector",
+                archive_seq=edr_seq,
+                archive_key_id=edr_key,
+            )
+        )
+        idx += 1
+        pkts.append(mk_signed("db-collector", base_event_ms + 9 * 60_000, "bulk_read", "DB-02", {"volume_mb": 1500, "table": "customer_ledger", "rows": 420000}, "DB-02 bulk_read 1,500 MB"))
+
+    elif threat_id == "replay_packet_attack":
+        db_p = mk_signed("db-collector", base_event_ms, "bulk_read", "DB-02", {"volume_mb": 1500, "table": "customer_ledger", "rows": 420000}, "DB-02 bulk_read 1,500 MB")
+        pkts.append(db_p)
+        pkts.append(
+            PlannedPacket(
+                step_index=idx,
+                deliver_at_ms=base_event_ms + 60_000,
+                channel=db_p.channel,
+                key_hint=db_p.key_hint,
+                raw_bytes=db_p.raw_bytes,
+                signature=db_p.signature,
+                is_background=False,
+                label="Replayed DB-02 bulk_read packet (exact raw + sig)",
+            )
+        )
+        idx += 1
+
+    elif threat_id == "unknown_key_spoof":
+        edr_seq = next_seq("edr-collector")
+        rogue_priv = MLDSA65PrivateKey.generate()
+        rogue_kid = "k-rogue-external-99"
+        raw = _make_envelope(
+            run_id=run_id, source_id="edr-collector", key_id=rogue_kid,
+            event_uid=f"{run_id}-inj-rogue-{edr_seq}-{uuid.uuid4().hex[:6]}",
+            seq=edr_seq, event_ms=base_event_ms, actor="U102",
+            session_ref=session_ref, host="WS-07", asset="WS-07",
+            action="role_change", details={"granted_role": "admin", "target_account": "U102"},
+        )
+        pkts.append(
+            PlannedPacket(
+                step_index=idx,
+                deliver_at_ms=base_event_ms,
+                channel="edr-collector",
+                key_hint=rogue_kid,
+                raw_bytes=raw,
+                signature=rogue_priv.sign(raw),
+                is_background=False,
+                label="Spoofed endpoint packet signed by unknown external key",
+            )
+        )
+        idx += 1
+
+    elif threat_id == "sequence_gap_attack":
+        pkts.append(mk_signed("id-collector", base_event_ms, "login", "identity", {"recent_failures": 12, "hour_utc": 2, "device_count": 6, "auth_method": "password"}, "U102 anomalous sign-in [12,2,6]"))
+        missing_seq = next_seq("edr-collector")
+        present_seq = next_seq("edr-collector")
+        # Hold missing_seq in archive so user can inject it late on demand!
+        late_archive_pkt = mk_signed("edr-collector", base_event_ms + 3 * 60_000, "role_change", "WS-07", {"granted_role": "admin", "target_account": "U102", "late_delivery": True}, f"Late role_change seq={missing_seq}", seq=missing_seq)
+        pkts.append(mk_signed("edr-collector", base_event_ms + 5 * 60_000, "normal_read", "WS-12", {"path": "/etc/motd", "bytes": 512}, f"WS-12 normal_read seq={present_seq} (skips seq={missing_seq})", seq=present_seq))
+        pkts.append(mk_signed("db-collector", base_event_ms + 9 * 60_000, "bulk_read", "DB-02", {"volume_mb": 1500, "table": "customer_ledger", "rows": 420000}, "DB-02 bulk_read 1,500 MB"))
+
+    elif threat_id == "split_session_evasion":
+        alt_sess = "S502" if session_ref != "S502" else "S503"
+        pkts.append(mk_signed("id-collector", base_event_ms, "login", "identity", {"recent_failures": 12, "hour_utc": 2, "device_count": 6, "auth_method": "password"}, f"U102 anomalous sign-in ({session_ref})"))
+        pkts.append(mk_signed("edr-collector", base_event_ms + 3 * 60_000, "role_change", "WS-07", {"granted_role": "admin", "target_account": "U102"}, f"WS-07 role_change ({session_ref})"))
+        pkts.append(mk_signed("db-collector", base_event_ms + 9 * 60_000, "bulk_read", "DB-02", {"volume_mb": 1500, "table": "customer_ledger", "rows": 420000}, f"DB-02 bulk_read ({alt_sess})", sess=alt_sess))
+
+    elif threat_id == "expired_window_evasion":
+        pkts.append(mk_signed("id-collector", base_event_ms, "login", "identity", {"recent_failures": 12, "hour_utc": 2, "device_count": 6, "auth_method": "password"}, "U102 anomalous sign-in"))
+        pkts.append(mk_signed("edr-collector", base_event_ms + 3 * 60_000, "role_change", "WS-07", {"granted_role": "admin", "target_account": "U102"}, "WS-07 role_change"))
+        pkts.append(mk_signed("db-collector", base_event_ms + 35 * 60_000, "bulk_read", "DB-02", {"volume_mb": 1500, "table": "customer_ledger", "rows": 420000}, "DB-02 bulk_read (+35m expired window)"))
+
+    elif threat_id == "benign_maintenance":
+        pkts.append(mk_signed("id-collector", base_event_ms, "login", "identity", {"recent_failures": 3, "hour_utc": 2, "device_count": 4, "auth_method": "hardware_token", "change_ticket": "CHG-2026-441", "maintenance_window": True}, "U102 maintenance login (CHG-2026-441)"))
+        pkts.append(mk_signed("edr-collector", base_event_ms + 3 * 60_000, "role_change", "WS-07", {"granted_role": "admin", "target_account": "U102", "change_ticket": "CHG-2026-441", "maintenance_window": True}, "WS-07 maintenance role_change (CHG-2026-441)"))
+        pkts.append(mk_signed("db-collector", base_event_ms + 9 * 60_000, "bulk_read", "DB-02", {"volume_mb": 1500, "table": "customer_ledger", "rows": 420000, "change_ticket": "CHG-2026-441", "maintenance_window": True, "purpose": "scheduled_backup_export"}, "DB-02 maintenance export (CHG-2026-441)"))
+
+    return pkts, late_archive_pkt
 
 
 def export_static_fixtures() -> Path:

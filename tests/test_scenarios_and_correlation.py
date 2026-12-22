@@ -9,7 +9,7 @@ from backend.crypto import key_id_for_source, sign_with_key
 from backend.db import read_tx, write_tx
 from backend.ingestion import ingest_packet
 from backend.scenarios import _make_envelope, utc_hm
-from backend.simulator import control_run, create_run
+from backend.simulator import control_run, create_run, inject_threat_into_run
 
 
 def _run_all_scenario(db_path: Path, keys_dir: Path, scenario: str, step_mode: bool = True) -> dict:
@@ -159,4 +159,46 @@ def test_continuous_background_stream_past_initial_seven(env_paths: tuple[Path, 
         control_run(conn, run_id=rid, action="step", actor_user=analyst, keys_dir=keys_dir, passphrase=pw)
         cnt_after = conn.execute("SELECT COUNT(*) AS c FROM events WHERE run_id = ?", (rid,)).fetchone()["c"]
         assert cnt_after == 9
+
+
+def test_clean_baseline_and_on_demand_threat_injection(env_paths: tuple[Path, Path]) -> None:
+    db_path, keys_dir = env_paths
+    pw = "test-key-passphrase"
+    analyst = {"id": "u-analyst", "username": "analyst", "role": "analyst"}
+
+    with write_tx(db_path) as conn:
+        # 1. Clean baseline runs normally with ZERO threats
+        run = create_run(conn, scenario="clean_baseline", step_mode=False, include_background=True, keys_dir=keys_dir, passphrase=pw)
+        rid = run["id"]
+        control_run(conn, run_id=rid, action="run_all", actor_user=analyst, keys_dir=keys_dir, passphrase=pw)
+        control_run(conn, run_id=rid, action="step", actor_user=analyst, keys_dir=keys_dir, passphrase=pw)
+        inc_cnt = conn.execute("SELECT COUNT(*) AS c FROM incidents WHERE run_id = ?", (rid,)).fetchone()["c"]
+        q_cnt = conn.execute("SELECT COUNT(*) AS c FROM packets WHERE run_id = ? AND verdict != 'accepted'", (rid,)).fetchone()["c"]
+        assert inc_cnt == 0
+        assert q_cnt == 0
+
+        # 2. Inject Full 3-Stage Exfiltration Chain on demand -> risk 98
+        res_full = inject_threat_into_run(conn, run_id=rid, threat_id="full_attack_chain", actor_user=analyst, session_ref="S501", keys_dir=keys_dir, passphrase=pw)
+        assert len(res_full["packets"]) == 3
+        assert all(p["verdict"] == "accepted" for p in res_full["packets"])
+        inc = conn.execute("SELECT risk, status FROM incidents WHERE run_id = ? AND case_key = 'case:U102:S501'", (rid,)).fetchone()
+        assert float(inc["risk"]) == 98.0
+        assert inc["status"] == "open"
+
+        # 3. Inject Unknown Key Spoof into another clean baseline -> quarantined as unknown_key
+        run2 = create_run(conn, scenario="clean_baseline", keys_dir=keys_dir, passphrase=pw)
+        res_unk = inject_threat_into_run(conn, run_id=run2["id"], threat_id="unknown_key_spoof", actor_user=analyst, keys_dir=keys_dir, passphrase=pw)
+        assert res_unk["packets"][0]["verdict"] == "unknown_key"
+
+        # 4. Inject Sequence Gap -> missing gap flagged -> retrieve_archive fills gap -> risk 98
+        run3 = create_run(conn, scenario="clean_baseline", keys_dir=keys_dir, passphrase=pw)
+        inject_threat_into_run(conn, run_id=run3["id"], threat_id="sequence_gap_attack", actor_user=analyst, keys_dir=keys_dir, passphrase=pw)
+        gap_before = conn.execute("SELECT status FROM source_gaps WHERE run_id = ?", (run3["id"],)).fetchone()
+        assert gap_before["status"] == "missing"
+        control_run(conn, run_id=run3["id"], action="retrieve_archive", actor_user=analyst, keys_dir=keys_dir, passphrase=pw)
+        gap_after = conn.execute("SELECT status FROM source_gaps WHERE run_id = ?", (run3["id"],)).fetchone()
+        assert gap_after["status"] == "filled"
+        inc3 = conn.execute("SELECT risk FROM incidents WHERE run_id = ?", (run3["id"],)).fetchone()
+        assert float(inc3["risk"]) == 98.0
+
 

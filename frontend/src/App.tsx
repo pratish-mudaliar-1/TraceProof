@@ -16,9 +16,11 @@ import {
   SkipForward,
   Volume2,
   VolumeX,
+  Zap,
 } from "lucide-react";
 import { api, formatUtcAndIst } from "./api";
 import { HowItWorksDrawer } from "./components/HowItWorksDrawer";
+import { AttackStudioPage } from "./pages/AttackStudioPage";
 import { AuditReportsPage } from "./pages/AuditReportsPage";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { EvidencePage } from "./pages/EvidencePage";
@@ -31,6 +33,7 @@ import type {
   RunSnapshot,
   RunSummary,
   ScenarioDef,
+  ThreatDef,
   UserInfo,
 } from "./types";
 
@@ -63,6 +66,7 @@ export function App() {
   const [loginError, setLoginError] = useState<string | null>(null);
 
   const [scenarios, setScenarios] = useState<ScenarioDef[]>([]);
+  const [threats, setThreats] = useState<ThreatDef[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [activeRunId, setActiveRunId] = useState<string>("");
   const [snapshot, setSnapshot] = useState<RunSnapshot | null>(null);
@@ -94,8 +98,13 @@ export function App() {
     async (explicitRunId?: string) => {
       if (!user) return;
       try {
-        const [scRes, runsRes] = await Promise.all([api.scenarios(), api.runs()]);
+        const [scRes, thRes, runsRes] = await Promise.all([
+          api.scenarios(),
+          api.threats(),
+          api.runs(),
+        ]);
         setScenarios(scRes.scenarios);
+        setThreats(thRes.threats);
         setRuns(runsRes.runs);
         const targetRun =
           explicitRunId || activeRunId || runsRes.runs[0]?.id || "";
@@ -408,6 +417,14 @@ export function App() {
             >
               <RotateCcw size={13} /> Restart as NEW Run
             </button>
+            <button
+              type="button"
+              className="btn btn-critical"
+              onClick={() => navigate("/attacks")}
+              data-testid="btn-open-attack-studio"
+            >
+              <Zap size={13} /> Simulate Threat
+            </button>
           </div>
 
           <div className="sim-controls-group">
@@ -446,6 +463,11 @@ export function App() {
           <NavLink to="/simulation" className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
               <Activity size={14} /> Simulation
+            </span>
+          </NavLink>
+          <NavLink to="/attacks" className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+              <Zap size={14} /> Attack Studio
             </span>
           </NavLink>
           <NavLink to="/incidents" className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
@@ -539,6 +561,18 @@ export function App() {
                   <SimulationPage
                     scenarios={scenarios}
                     runs={runs}
+                    snapshot={snapshot}
+                    user={user}
+                    onSelectRun={(id) => setActiveRunId(id)}
+                    onRefresh={() => refreshWorkspace(activeRunId)}
+                  />
+                }
+              />
+              <Route
+                path="/attacks"
+                element={
+                  <AttackStudioPage
+                    threats={threats}
                     snapshot={snapshot}
                     user={user}
                     onSelectRun={(id) => setActiveRunId(id)}

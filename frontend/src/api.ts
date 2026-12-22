@@ -4,6 +4,7 @@ import type {
   RunSnapshot,
   RunSummary,
   ScenarioDef,
+  ThreatDef,
   UserInfo,
 } from "./types";
 
@@ -93,6 +94,19 @@ export const api = {
     }),
 
   scenarios: () => apiFetch<{ scenarios: ScenarioDef[] }>("/api/v1/scenarios"),
+
+  threats: () => apiFetch<{ threats: ThreatDef[] }>("/api/v1/threats"),
+
+  injectThreat: (runId: string, threatId: string, sessionRef: string = "S501") =>
+    apiFetch<{
+      threat_id: string;
+      run_id: string;
+      session_ref: string;
+      packets: Array<Record<string, unknown>>;
+    }>(`/api/v1/runs/${encodeURIComponent(runId)}/threats`, {
+      method: "POST",
+      body: JSON.stringify({ threat_id: threatId, session_ref: sessionRef }),
+    }),
 
   runs: () => apiFetch<{ runs: RunSummary[] }>("/api/v1/runs"),
 

@@ -65,7 +65,7 @@ from backend.reports import (
     generate_incident_report,
     verify_report_bundle,
 )
-from backend.scenarios import SCENARIO_CATALOG, export_static_fixtures
+from backend.scenarios import SCENARIO_CATALOG, THREAT_CATALOG, export_static_fixtures
 from backend.schemas import (
     ApprovalDecisionRequest,
     CancelApprovalRequest,
@@ -74,6 +74,7 @@ from backend.schemas import (
     CreateRunRequest,
     IncidentNoteRequest,
     IngestPacketRequest,
+    InjectThreatRequest,
     LoginRequest,
     ResolveIncidentRequest,
 )
@@ -81,6 +82,7 @@ from backend.simulator import (
     control_run,
     create_run,
     ensure_seed_metadata,
+    inject_threat_into_run,
     pause_playing_runs_on_startup,
     tick_playing_runs,
 )
@@ -109,7 +111,7 @@ def initialize_system(
         if int(runs_count) == 0:
             default_run = create_run(
                 conn,
-                scenario="original_chain",
+                scenario="clean_baseline",
                 actor_username="system",
                 keys_dir=keys_dir,
                 passphrase=passphrase,
@@ -363,6 +365,32 @@ def create_app(
     def api_scenarios(request: Request) -> dict[str, Any]:
         _require_user(request)
         return {"scenarios": SCENARIO_CATALOG}
+
+    @app.get("/api/v1/threats")
+    def api_threats(request: Request) -> dict[str, Any]:
+        _require_user(request)
+        return {"threats": THREAT_CATALOG}
+
+    @app.post("/api/v1/runs/{run_id}/threats")
+    def api_inject_threat(run_id: str, body: InjectThreatRequest, request: Request) -> dict[str, Any]:
+        user = _require_user(request, require_csrf=True)
+        try:
+            with write_tx(_db_path()) as conn:
+                return inject_threat_into_run(
+                    conn,
+                    run_id=run_id,
+                    threat_id=body.threat_id,
+                    actor_user=user,
+                    session_ref=body.session_ref,
+                    keys_dir=_keys_dir(),
+                    passphrase=_passphrase(),
+                )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/api/v1/runs")
     def api_list_runs(request: Request, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)) -> dict[str, Any]:

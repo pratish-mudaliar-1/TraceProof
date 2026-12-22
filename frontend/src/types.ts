@@ -32,6 +32,19 @@ export interface ScenarioDef {
   default_step_mode: boolean;
 }
 
+export interface ThreatDef {
+  id: string;
+  scenario_id: string;
+  category: string;
+  name: string;
+  summary: string;
+  crypto_verdict: string;
+  detector_behavior: string;
+  correlation_behavior: string;
+  expected_risk: string;
+  human_action: string;
+}
+
 export interface PacketRow {
   id: number;
   run_id: string;

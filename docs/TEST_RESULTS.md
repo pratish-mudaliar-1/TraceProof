@@ -24,7 +24,7 @@
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v tests
 ```
-- **Result**: **9 passed, 0 failed, 0 skipped** (`13.27s`)
+- **Result**: **11 passed, 0 failed, 0 skipped** (`11.28s`)
 - **Coverage**:
   - `test_mldsa65_smoke_and_signature_size` — real ML-DSA-65 keygen/sign/verify/reload, measured 3,309-byte signature
   - `test_ingestion_security_rejections_and_replay` — unknown key, forged key hint, duplicate-key JSON, wrong context, conflict sequence reuse, replay after restart
@@ -35,6 +35,8 @@
   - `test_benign_maintenance_dismissal_and_archive_cancels_pending` — dismissal without resource changes + archival cancellation
   - `test_all_nine_scenarios` — all 9 named presets (`original_chain` risk 98, `tampered_endpoint` + archive restore, `replay_db_packet` invariant risk/version, `split_session_s502`, `routine_login_only`, `expired_window_0238`, `sequence_gap_late` gap fill, `unknown_source_key`, `benign_maintenance`)
   - `test_exact_15_minute_boundary_and_out_of_order` — `900,000 ms` matches (`98.0`), `900,001 ms` expires (`83.0`), out-of-order ingestion handled
+  - `test_continuous_background_stream_past_initial_seven` — verified continuous signed routine telemetry keeps streaming past initial 7 events
+  - `test_clean_baseline_and_on_demand_threat_injection` — verified `clean_baseline` produces 0 incidents/quarantined packets, and on-demand `inject_threat_into_run` works for `full_attack_chain`, `unknown_key_spoof`, and `sequence_gap_attack` + late fill
 
 ### 3. Frontend TypeScript, ESLint, Vitest & Production Build
 ```powershell
