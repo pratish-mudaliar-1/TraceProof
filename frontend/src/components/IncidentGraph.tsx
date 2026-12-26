@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import {
   Background,
   Controls,
@@ -42,7 +42,7 @@ export function IncidentGraph({
     incidentStatus === "resolved" ||
     incidentStatus === "dismissed";
 
-  const { flowNodes, flowEdges } = useMemo(() => {
+  const computed = useMemo(() => {
     const colOrder: Record<string, number> = {
       actor: 0,
       session: 1,
@@ -201,6 +201,28 @@ export function IncidentGraph({
 
     return { flowNodes: rfNodes, flowEdges: rfEdges };
   }, [nodes, edges, selectedEventId, selection, isReviewedAndApproved]);
+
+  // The workspace polls the snapshot every 2 seconds, so `nodes` and `edges` are new
+  // arrays with the same content on every poll. React Flow resets its node measurements
+  // whenever it receives new node objects, which can leave the graph hidden. Reuse the
+  // previous node and edge objects while the graph content is unchanged.
+  const signature = useMemo(
+    () => JSON.stringify([nodes, edges, selectedEventId, selection, isReviewedAndApproved]),
+    [nodes, edges, selectedEventId, selection, isReviewedAndApproved]
+  );
+  const stableRef = useRef<{ signature: string; flowNodes: Node[]; flowEdges: Edge[] }>({
+    signature: "",
+    flowNodes: [],
+    flowEdges: [],
+  });
+  if (stableRef.current.signature !== signature) {
+    stableRef.current = {
+      signature,
+      flowNodes: computed.flowNodes,
+      flowEdges: computed.flowEdges,
+    };
+  }
+  const { flowNodes, flowEdges } = stableRef.current;
 
   if (nodes.length === 0) {
     return (

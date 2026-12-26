@@ -39,8 +39,9 @@ export function HowItWorksDrawer({ open, onClose }: HowItWorksDrawerProps) {
               The ML model is trained once on 1,500 synthetic baseline logins (seed=42,
               contamination=0.02) over [recent_failures, hour_utc, device_count]. A negative
               decision_function score means the login is rare relative to baseline ranges—never an
-              attack probability. Deterministic rules detect admin role changes and bulk_read &ge;
-              1,000 MB separately.
+              attack probability. Deterministic rules detect admin role changes, lateral movement
+              across hosts, bulk reads &ge; 1,000 MB, cloud admin policy changes, cloud storage
+              reads &ge; 1,000 MB, and web login failure bursts (10+ failed attempts) separately.
             </p>
           </section>
 

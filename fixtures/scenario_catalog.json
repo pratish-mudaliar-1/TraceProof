@@ -1,6 +1,13 @@
 {
   "scenarios": [
     {
+      "id": "clean_baseline",
+      "name": "0. Normal Operations (Clean Baseline \u2014 No Threats)",
+      "short": "Routine authorized telemetry only; zero threats unless you inject one",
+      "description": "Streams routine baseline logins ([0,10,1]), normal file reads, and small database queries by U200/U201. Zero anomalies, zero alerts, and zero incidents occur unless you trigger a simulated threat from the Attack Studio.",
+      "default_step_mode": false
+    },
+    {
       "id": "original_chain",
       "name": "1. Original Complete Chain (Judge Walkthrough)",
       "short": "Complete 9-minute cross-source chain (02:03 login -> 02:06 admin -> 02:12 bulk read)",
@@ -62,6 +69,20 @@
       "short": "Signed maintenance window activity for analyst dismissal",
       "description": "U102 performs authorized off-hours maintenance under change ticket CHG-2026-441. Produces valid signed telemetry that an analyst & reviewer can inspect and dismiss.",
       "default_step_mode": true
+    },
+    {
+      "id": "lateral_movement_chain",
+      "name": "10. Lateral Movement Chain (WS-07 -> SRV-01)",
+      "short": "Login -> admin grant -> WS-07 to SRV-01 lateral move -> DB bulk read",
+      "description": "U102 anomalous login at 02:03, admin role_change on WS-07 at 02:06, then a signed lateral_move from WS-07 to SRV-01 at 02:09, and a 1,500 MB bulk_read on DB-02 at 02:12. Produces a single critical incident (risk=98, 4/4 stages) with a lateral movement stage.",
+      "default_step_mode": false
+    },
+    {
+      "id": "cloud_web_breach",
+      "name": "11. Cloud & Web Breach Chain",
+      "short": "Web login burst -> cloud admin policy -> cloud storage exfil",
+      "description": "Web collector reports 25 failed login attempts on WEB-01 at 02:04, the cloud collector reports an admin IAM policy change on CLD-01 at 02:07, then a 1,200 MB cloud storage_read at 02:11. Produces a single critical incident (risk=97) across the web and cloud sources.",
+      "default_step_mode": false
     }
   ]
 }

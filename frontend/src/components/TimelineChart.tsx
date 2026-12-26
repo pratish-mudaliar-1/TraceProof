@@ -21,7 +21,12 @@ export function TimelineChart({ events, packets, showIst }: TimelineChartProps) 
       value: [ev.event_ms, ev.seq],
       itemStyle: {
         color:
-          ev.action === "bulk_read" || ev.action === "role_change"
+          ev.action === "bulk_read" ||
+          ev.action === "role_change" ||
+          ev.action === "lateral_move" ||
+          ev.action === "iam_policy_change" ||
+          ev.action === "storage_read" ||
+          ev.action === "login_attempt"
             ? "#ED1B76"
             : "#1FB59C",
       },

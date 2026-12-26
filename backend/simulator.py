@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.audit import append_audit
-from backend.config import ANCHOR_VIRTUAL_MS, DEFAULT_DETECTOR_SETTINGS, settings
+from backend.config import ANCHOR_VIRTUAL_MS, COLLECTOR_IDS, DEFAULT_DETECTOR_SETTINGS, settings
 from backend.crypto import canonical_json_bytes, key_id_for_source, sha3_256_hex, sign_with_key
 from backend.db import now_ms
 from backend.ingestion import ingest_packet
@@ -249,7 +249,7 @@ def _emit_next_background_packet(
         (run_id,),
     ).fetchall()
     seq_map = {r["source_id"]: int(r["next_expected_seq"]) for r in stream_rows}
-    for sid in ("id-collector", "edr-collector", "db-collector"):
+    for sid in COLLECTOR_IDS:
         seq_map.setdefault(sid, 1)
 
     # If an uncontained or recently contained incident exists, alternate live attacker probes with background traffic
@@ -818,12 +818,23 @@ def inject_threat_into_run(
     if run["state"] == "archived":
         raise ValueError("Cannot inject threats into an archived run")
 
+    # Deliver any not-yet-sent planned packets first so injected packets continue
+    # the per-source sequence after the run's own telemetry and never collide with it.
+    sched = conn.execute("SELECT include_background FROM simulation_scheduler WHERE run_id = ?", (run_id,)).fetchone()
+    include_bg = bool(sched["include_background"]) if sched else True
+    planned = _get_planned_packets(conn, run_id, run["scenario"], include_bg, keys_dir=keys_dir, passphrase=passphrase)
+    while int(run["cursor"]) < len(planned):
+        step = step_run_once(conn, run_id, keys_dir=keys_dir, passphrase=passphrase)
+        if not step.get("delivered"):
+            break
+        run = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+
     stream_rows = conn.execute(
         "SELECT source_id, next_expected_seq FROM streams WHERE run_id = ?",
         (run_id,),
     ).fetchall()
     seq_map = {r["source_id"]: int(r["next_expected_seq"]) for r in stream_rows}
-    for sid in ("id-collector", "edr-collector", "db-collector"):
+    for sid in COLLECTOR_IDS:
         seq_map.setdefault(sid, 1)
 
     # Ensure target session resource exists (default S501 is seeded; if custom session like S503, seed it)

@@ -24,12 +24,12 @@ TraceProof runs as a **single-origin local application** bound strictly to loopb
 
 1. **Same-Host Simulation Assumption**: Collectors, verifier, database, and UI run on the same local workstation (`127.0.0.1`). File permissions (`0700`/`0600`) protect private keys from unprivileged local users, not from the workstation owner or root/Administrator.
 2. **ML-DSA-65 (NIST FIPS 204) Scope**:
-   - Proves exact canonical UTF-8 JSON bytes were signed by a pinned key (`k-id-collector-v1`, `k-edr-collector-v1`, `k-db-collector-v1`, `k-report-signer-v1`, `k-checkpoint-signer-v1`).
+   - Proves exact canonical UTF-8 JSON bytes were signed by a pinned key (`k-id-collector-v1`, `k-edr-collector-v1`, `k-db-collector-v1`, `k-cloud-collector-v1`, `k-web-collector-v1`, `k-report-signer-v1`, `k-checkpoint-signer-v1`).
    - Does **not** prove an endpoint was honest, does **not** encrypt data, and does **not** detect replay without per-run `event_uid` and per-source monotonic `seq` tracking.
 3. **IsolationForest vs Deterministic Rules**:
    - Trained once on 1,500 synthetic baseline rows (`random.Random(42)`, `IsolationForest(random_state=42, contamination=0.02)`), never on live run events.
    - Outputs feature rarity relative to synthetic baseline `[0..2, 8..19, 1..2]` — never attack probability or causal intent.
-   - Deterministic rules (`admin_grant`, `bulk_read >= 1000 MB`) and NetworkX 15-minute ordered-subsequence correlation execute independently.
+   - Deterministic rules (`admin_grant`, `lateral_move`, `bulk_read >= 1000 MB`, `cloud_admin_grant`, `cloud_bulk_read`, `web_bruteforce`) and NetworkX 15-minute ordered-subsequence correlation execute independently.
 4. **Human-in-the-Loop Enforcement**:
    - Automatic detectors cannot mutate `resources`.
    - `approvals` enforces `reviewer <> proposer`, non-empty reason, fresh password confirmation, `decided_at < expires_at`, and `case_version` / resource `version` matching inside `BEGIN IMMEDIATE`.

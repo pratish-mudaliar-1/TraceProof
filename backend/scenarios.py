@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from backend.config import BASE_DAY_UTC_MS, BASE_DIR
+from backend.config import BASE_DAY_UTC_MS, BASE_DIR, COLLECTOR_IDS
 from backend.crypto import (
     canonical_json_bytes,
     encode_base64,
@@ -132,6 +132,28 @@ SCENARIO_CATALOG: list[dict[str, Any]] = [
         ),
         "default_step_mode": True,
     },
+    {
+        "id": "lateral_movement_chain",
+        "name": "10. Lateral Movement Chain (WS-07 -> SRV-01)",
+        "short": "Login -> admin grant -> WS-07 to SRV-01 lateral move -> DB bulk read",
+        "description": (
+            "U102 anomalous login at 02:03, admin role_change on WS-07 at 02:06, then a signed "
+            "lateral_move from WS-07 to SRV-01 at 02:09, and a 1,500 MB bulk_read on DB-02 at 02:12. "
+            "Produces a single critical incident (risk=98, 4/4 stages) with a lateral movement stage."
+        ),
+        "default_step_mode": False,
+    },
+    {
+        "id": "cloud_web_breach",
+        "name": "11. Cloud & Web Breach Chain",
+        "short": "Web login burst -> cloud admin policy -> cloud storage exfil",
+        "description": (
+            "Web collector reports 25 failed login attempts on WEB-01 at 02:04, the cloud collector "
+            "reports an admin IAM policy change on CLD-01 at 02:07, then a 1,200 MB cloud storage_read "
+            "at 02:11. Produces a single critical incident (risk=97) across the web and cloud sources."
+        ),
+        "default_step_mode": False,
+    },
 ]
 
 SCENARIO_IDS = {s["id"] for s in SCENARIO_CATALOG}
@@ -250,7 +272,7 @@ def build_scenario_packets(
         raise ValueError(f"Unknown scenario: {scenario_id}")
 
     packets: list[PlannedPacket] = []
-    seq_counters: dict[str, int] = {"id-collector": 0, "edr-collector": 0, "db-collector": 0}
+    seq_counters: dict[str, int] = {sid: 0 for sid in COLLECTOR_IDS}
 
     def next_seq(src: str) -> int:
         seq_counters[src] += 1
@@ -337,6 +359,135 @@ def build_scenario_packets(
             action="login",
             details={"recent_failures": 0, "hour_utc": 13, "device_count": 1, "auth_method": "sso"},
             label="U102 routine sign-in [0, 13, 1]",
+        )
+        return packets
+
+    if scenario_id == "lateral_movement_chain":
+        add_pkt(
+            deliver_at_ms=utc_hm(1, 55),
+            source_id="id-collector",
+            event_ms=utc_hm(1, 55),
+            actor="U200",
+            session_ref="S401",
+            host="WS-12",
+            asset="identity",
+            action="login",
+            details={"recent_failures": 0, "hour_utc": 10, "device_count": 1, "auth_method": "sso"},
+            label="U200 routine sign-in [0, 10, 1]",
+        )
+        add_pkt(
+            deliver_at_ms=utc_hm(2, 3),
+            source_id="id-collector",
+            event_ms=utc_hm(2, 3),
+            actor="U102",
+            session_ref="S501",
+            host="WS-07",
+            asset="identity",
+            action="login",
+            details={"recent_failures": 12, "hour_utc": 2, "device_count": 6, "auth_method": "password"},
+            label="U102 anomalous sign-in [12, 2, 6]",
+        )
+        add_pkt(
+            deliver_at_ms=utc_hm(2, 6),
+            source_id="edr-collector",
+            event_ms=utc_hm(2, 6),
+            actor="U102",
+            session_ref="S501",
+            host="WS-07",
+            asset="WS-07",
+            action="role_change",
+            details={"granted_role": "admin", "target_account": "U102"},
+            label="U102 endpoint role_change granting admin on WS-07",
+        )
+        add_pkt(
+            deliver_at_ms=utc_hm(2, 9),
+            source_id="edr-collector",
+            event_ms=utc_hm(2, 9),
+            actor="U102",
+            session_ref="S501",
+            host="WS-07",
+            asset="SRV-01",
+            action="lateral_move",
+            details={
+                "source_host": "WS-07",
+                "target_host": "SRV-01",
+                "method": "remote_service",
+                "account": "U102",
+            },
+            label="U102 lateral_move from WS-07 to SRV-01",
+        )
+        add_pkt(
+            deliver_at_ms=utc_hm(2, 12),
+            source_id="db-collector",
+            event_ms=utc_hm(2, 12),
+            actor="U102",
+            session_ref="S501",
+            host="WS-07",
+            asset="DB-02",
+            action="bulk_read",
+            details={"volume_mb": 1500, "table": "customer_ledger", "rows": 420000},
+            label="U102 bulk_read 1,500 MB from DB-02 (S501)",
+        )
+        return packets
+
+    if scenario_id == "cloud_web_breach":
+        add_pkt(
+            deliver_at_ms=utc_hm(1, 56),
+            source_id="web-collector",
+            event_ms=utc_hm(1, 56),
+            actor="U300",
+            session_ref="S601",
+            host="WEB-01",
+            asset="WEB-01",
+            action="http_request",
+            details={"method": "GET", "path": "/health", "status": 200},
+            label="U300 routine health request on WEB-01 (HTTP 200)",
+        )
+        add_pkt(
+            deliver_at_ms=utc_hm(2, 4),
+            source_id="web-collector",
+            event_ms=utc_hm(2, 4),
+            actor="U102",
+            session_ref="S501",
+            host="WEB-01",
+            asset="WEB-01",
+            action="login_attempt",
+            details={
+                "failed_attempts": 25,
+                "target_account": "admin",
+                "client_ip": "203.0.113.7",
+                "path": "/login",
+            },
+            label="U102 web login_attempt burst (25 failures on WEB-01)",
+        )
+        add_pkt(
+            deliver_at_ms=utc_hm(2, 7),
+            source_id="cloud-collector",
+            event_ms=utc_hm(2, 7),
+            actor="U102",
+            session_ref="S501",
+            host="CLD-01",
+            asset="CLD-01",
+            action="iam_policy_change",
+            details={
+                "granted_role": "admin",
+                "policy": "AdministratorAccess",
+                "target_account": "U102",
+                "region": "eu-west-1",
+            },
+            label="U102 cloud iam_policy_change granting admin on CLD-01",
+        )
+        add_pkt(
+            deliver_at_ms=utc_hm(2, 11),
+            source_id="cloud-collector",
+            event_ms=utc_hm(2, 11),
+            actor="U102",
+            session_ref="S501",
+            host="CLD-01",
+            asset="CLD-01",
+            action="storage_read",
+            details={"volume_mb": 1200, "bucket": "customer-exports", "rows": 260000},
+            label="U102 cloud storage_read 1,200 MB from CLD-01 (S501)",
         )
         return packets
 
@@ -741,7 +892,7 @@ def build_background_tick_packet(
 
     Returns (source_id, key_id, seq, raw_bytes, signature_bytes, label).
     """
-    cycle = bg_index % 3
+    cycle = bg_index % 5
     if cycle == 0:
         source_id = "db-collector"
         action = "query_read"
@@ -754,12 +905,24 @@ def build_background_tick_packet(
         asset = "WS-12"
         details = {"path": "/var/log/service.log", "bytes": 1024 + (bg_index % 5) * 512}
         label = "Background WS-12 normal_read by U200"
-    else:
+    elif cycle == 2:
         source_id = "id-collector"
         action = "session_check"
         asset = "identity"
         details = {"status": "valid", "heartbeat": bg_index}
         label = "Background U200 session check"
+    elif cycle == 3:
+        source_id = "cloud-collector"
+        action = "query_read"
+        asset = "CLD-01"
+        details = {"volume_mb": 2 + (bg_index % 6), "rows": 15 + (bg_index % 30), "service": "object_store"}
+        label = "Background CLD-01 routine cloud query by U200"
+    else:
+        source_id = "web-collector"
+        action = "http_request"
+        asset = "WEB-01"
+        details = {"method": "GET", "path": "/health", "status": 200, "heartbeat": bg_index}
+        label = "Background WEB-01 routine request by U200"
 
     seq = int(seq_by_source.get(source_id, 1))
     key_id = key_id_for_source(source_id)
@@ -903,6 +1066,30 @@ THREAT_CATALOG: list[dict[str, Any]] = [
         "expected_risk": "98 (CRITICAL until reviewed)",
         "human_action": "Analyst proposes Dismissal; Reviewer approves dismissal with 0 resource changes.",
     },
+    {
+        "id": "lateral_movement_chain",
+        "scenario_id": "lateral_movement_chain",
+        "category": "Multi-Stage Attacks",
+        "name": "Lateral Movement Chain (WS-07 -> SRV-01)",
+        "summary": "Login [12,2,6] -> WS-07 admin role_change -> lateral_move WS-07 to SRV-01 -> 1,500 MB DB-02 bulk_read.",
+        "crypto_verdict": "All 4 packets accepted (valid ML-DSA-65)",
+        "detector_behavior": "IsolationForest (-0.0128) + rule_admin_grant + rule_lateral_movement + rule_bulk_read",
+        "correlation_behavior": "4/4 ordered stages in 15m window -> Complete verified attack graph with lateral movement",
+        "expected_risk": "98 (CRITICAL)",
+        "human_action": "Propose Revoke S501 & Isolate WS-07; require separate Reviewer approval.",
+    },
+    {
+        "id": "cloud_web_breach",
+        "scenario_id": "cloud_web_breach",
+        "category": "Multi-Stage Attacks",
+        "name": "Cloud & Web Breach Chain",
+        "summary": "Web login burst on WEB-01 -> cloud admin IAM policy change on CLD-01 -> 1,200 MB cloud storage_read.",
+        "crypto_verdict": "All 3 packets accepted (valid ML-DSA-65)",
+        "detector_behavior": "rule_web_bruteforce + rule_cloud_admin_grant + rule_cloud_bulk_read",
+        "correlation_behavior": "3/3 ordered stages across web & cloud collectors in 15m window",
+        "expected_risk": "97 (CRITICAL)",
+        "human_action": "Propose Revoke S501 & Isolate WS-07; require separate Reviewer approval.",
+    },
 ]
 
 THREAT_IDS = {t["id"] for t in THREAT_CATALOG}
@@ -925,11 +1112,7 @@ def build_threat_injection_packets(
     if threat_id not in THREAT_IDS:
         raise ValueError(f"Unknown threat_id: {threat_id}")
 
-    counters = {
-        "id-collector": int(seq_by_source.get("id-collector", 1)) - 1,
-        "edr-collector": int(seq_by_source.get("edr-collector", 1)) - 1,
-        "db-collector": int(seq_by_source.get("db-collector", 1)) - 1,
-    }
+    counters = {sid: int(seq_by_source.get(sid, 1)) - 1 for sid in COLLECTOR_IDS}
 
     def next_seq(src: str) -> int:
         counters[src] += 1
@@ -949,6 +1132,8 @@ def build_threat_injection_packets(
         *,
         sess: str = session_ref,
         seq: int | None = None,
+        host: str = "WS-07",
+        actor: str = "U102",
     ) -> PlannedPacket:
         nonlocal idx
         s = seq if seq is not None else next_seq(source_id)
@@ -959,9 +1144,9 @@ def build_threat_injection_packets(
             source_id=source_id,
             seq=s,
             event_ms=event_ms,
-            actor="U102",
+            actor=actor,
             session_ref=sess,
-            host="WS-07",
+            host=host,
             asset=asset,
             action=action,
             details=details,
@@ -1084,6 +1269,17 @@ def build_threat_injection_packets(
         pkts.append(mk_signed("id-collector", base_event_ms, "login", "identity", {"recent_failures": 3, "hour_utc": 2, "device_count": 4, "auth_method": "hardware_token", "change_ticket": "CHG-2026-441", "maintenance_window": True}, "U102 maintenance login (CHG-2026-441)"))
         pkts.append(mk_signed("edr-collector", base_event_ms + 3 * 60_000, "role_change", "WS-07", {"granted_role": "admin", "target_account": "U102", "change_ticket": "CHG-2026-441", "maintenance_window": True}, "WS-07 maintenance role_change (CHG-2026-441)"))
         pkts.append(mk_signed("db-collector", base_event_ms + 9 * 60_000, "bulk_read", "DB-02", {"volume_mb": 1500, "table": "customer_ledger", "rows": 420000, "change_ticket": "CHG-2026-441", "maintenance_window": True, "purpose": "scheduled_backup_export"}, "DB-02 maintenance export (CHG-2026-441)"))
+
+    elif threat_id == "lateral_movement_chain":
+        pkts.append(mk_signed("id-collector", base_event_ms, "login", "identity", {"recent_failures": 12, "hour_utc": 2, "device_count": 6, "auth_method": "password"}, "U102 anomalous sign-in [12,2,6]"))
+        pkts.append(mk_signed("edr-collector", base_event_ms + 3 * 60_000, "role_change", "WS-07", {"granted_role": "admin", "target_account": "U102"}, "WS-07 role_change granting admin"))
+        pkts.append(mk_signed("edr-collector", base_event_ms + 6 * 60_000, "lateral_move", "SRV-01", {"source_host": "WS-07", "target_host": "SRV-01", "method": "remote_service", "account": "U102"}, "WS-07 -> SRV-01 lateral movement"))
+        pkts.append(mk_signed("db-collector", base_event_ms + 9 * 60_000, "bulk_read", "DB-02", {"volume_mb": 1500, "table": "customer_ledger", "rows": 420000}, "DB-02 bulk_read 1,500 MB"))
+
+    elif threat_id == "cloud_web_breach":
+        pkts.append(mk_signed("web-collector", base_event_ms, "login_attempt", "WEB-01", {"failed_attempts": 25, "target_account": "admin", "client_ip": "203.0.113.7", "path": "/login"}, "WEB-01 web login_attempt burst (25 failures)", host="WEB-01"))
+        pkts.append(mk_signed("cloud-collector", base_event_ms + 3 * 60_000, "iam_policy_change", "CLD-01", {"granted_role": "admin", "policy": "AdministratorAccess", "target_account": "U102", "region": "eu-west-1"}, "CLD-01 cloud admin policy change", host="CLD-01"))
+        pkts.append(mk_signed("cloud-collector", base_event_ms + 7 * 60_000, "storage_read", "CLD-01", {"volume_mb": 1200, "bucket": "customer-exports", "rows": 260000}, "CLD-01 cloud storage_read 1,200 MB", host="CLD-01"))
 
     return pkts, late_archive_pkt
 

@@ -58,19 +58,29 @@ SOURCES: list[dict[str, str]] = [
     {"id": "id-collector", "kind": "identity", "label": "Identity Collector (IdP)"},
     {"id": "edr-collector", "kind": "endpoint", "label": "Endpoint Collector (EDR)"},
     {"id": "db-collector", "kind": "database", "label": "Database Collector (DB-Audit)"},
+    {"id": "cloud-collector", "kind": "cloud", "label": "Cloud Control-Plane Collector (Cloud Audit)"},
+    {"id": "web-collector", "kind": "webapp", "label": "Web Application Collector (WAF / Access)"},
     {"id": "report-signer", "kind": "system", "label": "Offline Report Signer"},
     {"id": "checkpoint-signer", "kind": "system", "label": "Audit Checkpoint Signer"},
 ]
 
+# Telemetry collectors that sign event packets (excludes system signers)
+COLLECTOR_IDS: list[str] = ["id-collector", "edr-collector", "db-collector", "cloud-collector", "web-collector"]
+
 PERMITTED_ACTIONS_BY_SOURCE: dict[str, set[str]] = {
     "id-collector": {"login", "logout", "session_check"},
-    "edr-collector": {"role_change", "normal_read", "process_start", "host_health", "access_check"},
+    "edr-collector": {"role_change", "normal_read", "process_start", "host_health", "access_check", "lateral_move"},
     "db-collector": {"bulk_read", "query_read", "access_check", "followup_access_check"},
+    "cloud-collector": {"iam_policy_change", "storage_read", "query_read", "access_check"},
+    "web-collector": {"login_attempt", "http_request", "file_upload"},
 }
 
 ASSET_SENSITIVITY: dict[str, int] = {
     "DB-02": 90,
+    "CLD-01": 85,
+    "SRV-01": 70,
     "WS-07": 60,
+    "WEB-01": 55,
     "identity": 50,
     "IdP": 50,
     "DB-01": 40,

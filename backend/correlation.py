@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import sqlite3
 import uuid
@@ -31,11 +32,45 @@ def _event_stage(findings: list[dict[str, Any]]) -> str | None:
         reason = f["reason"]
         if det == "ml_isolation_forest" and reason.get("is_outlier"):
             return "anomalous_login"
-        if det == "rule_admin_grant" and reason.get("matched"):
+        if det == "rule_web_bruteforce" and reason.get("matched"):
+            return "anomalous_login"
+        if det in {"rule_admin_grant", "rule_cloud_admin_grant"} and reason.get("matched"):
             return "admin_grant"
-        if det == "rule_bulk_read" and reason.get("matched"):
+        if det == "rule_lateral_movement" and reason.get("matched"):
+            return "lateral_move"
+        if det in {"rule_bulk_read", "rule_cloud_bulk_read"} and reason.get("matched"):
             return "bulk_read"
     return None
+
+
+def _match_ordered_stages(
+    stage_names: tuple[str, ...],
+    stage_lists: dict[str, list[dict[str, Any]]],
+    window_ms: int,
+) -> list[tuple[str, dict[str, Any]]]:
+    """Find the first ordered chain of stage events that fits inside window_ms."""
+    if not stage_names or any(not stage_lists[name] for name in stage_names):
+        return []
+    chosen: list[dict[str, Any]] = []
+
+    def _search(level: int, prev_ev: dict[str, Any] | None) -> bool:
+        if level == len(stage_names):
+            return int(chosen[-1]["event_ms"]) - int(chosen[0]["event_ms"]) <= window_ms
+        for ev in stage_lists[stage_names[level]]:
+            if prev_ev is not None:
+                if (int(ev["event_ms"]), int(ev["id"])) <= (int(prev_ev["event_ms"]), int(prev_ev["id"])):
+                    continue
+                if int(ev["event_ms"]) - int(chosen[0]["event_ms"]) > window_ms:
+                    continue
+            chosen.append(ev)
+            if _search(level + 1, ev):
+                return True
+            chosen.pop()
+        return False
+
+    if _search(0, None):
+        return [(stage_names[i], chosen[i]) for i in range(len(stage_names))]
+    return []
 
 
 def _max_asset_sensitivity(events: list[dict[str, Any]]) -> int:
@@ -59,6 +94,7 @@ def build_episode_graph_and_score(
     stage1_events: list[dict[str, Any]] = []
     stage2_events: list[dict[str, Any]] = []
     stage3_events: list[dict[str, Any]] = []
+    lateral_events: list[dict[str, Any]] = []
 
     for ev in ordered:
         st = _event_stage(findings_by_event.get(int(ev["id"]), []))
@@ -68,6 +104,8 @@ def build_episode_graph_and_score(
             stage2_events.append(ev)
         elif st == "bulk_read":
             stage3_events.append(ev)
+        elif st == "lateral_move":
+            lateral_events.append(ev)
 
     # Find best ordered subsequence within window_ms (inclusive)
     best_chain: list[tuple[str, dict[str, Any]]] = []
@@ -124,20 +162,52 @@ def build_episode_graph_and_score(
         elif stage3_events:
             best_chain = [("bulk_read", stage3_events[0])]
 
+    # Expected stages: lateral_move is a chain stage only when a lateral event is present
+    expected_stages: list[str] = ["anomalous_login", "admin_grant"]
+    if lateral_events:
+        expected_stages.append("lateral_move")
+    expected_stages.append("bulk_read")
+
+    if lateral_events:
+        # Recompute the chain with lateral_move inserted between admin_grant and bulk_read
+        stage_lists = {
+            "anomalous_login": stage1_events,
+            "admin_grant": stage2_events,
+            "lateral_move": lateral_events,
+            "bulk_read": stage3_events,
+        }
+        best_chain = []
+        expired_window_detected = False
+        for size in range(len(expected_stages), 0, -1):
+            for combo in itertools.combinations(expected_stages, size):
+                matched_chain = _match_ordered_stages(combo, stage_lists, window_ms)
+                if matched_chain:
+                    best_chain = matched_chain
+                    break
+            if best_chain:
+                break
+        for i, name_a in enumerate(expected_stages):
+            for name_b in expected_stages[i + 1 :]:
+                for ea in stage_lists[name_a]:
+                    for eb in stage_lists[name_b]:
+                        if (int(eb["event_ms"]), int(eb["id"])) <= (int(ea["event_ms"]), int(ea["id"])):
+                            continue
+                        if int(eb["event_ms"]) - int(ea["event_ms"]) > window_ms:
+                            expired_window_detected = True
+
     matched_stages = {name for name, _ in best_chain}
-    missing_stages = [
-        st for st in ("anomalous_login", "admin_grant", "bulk_read") if st not in matched_stages
-    ]
+    missing_stages = [st for st in expected_stages if st not in matched_stages]
 
     # Transparent policy scoring: R = 0.30*A + 0.30*C + 0.20*I + 0.20*S
     has_anomalous_login = bool(stage1_events)
     has_admin_grant = bool(stage2_events)
     has_bulk_read = bool(stage3_events)
+    has_lateral_move = bool(lateral_events)
 
     a_val = 100.0 if has_anomalous_login else 0.0
-    if len(matched_stages) == 3:
+    if len(matched_stages) == len(expected_stages):
         c_val = 100.0
-    elif len(matched_stages) == 2:
+    elif len(matched_stages) >= 2:
         c_val = 50.0
     else:
         c_val = 0.0
@@ -146,11 +216,13 @@ def build_episode_graph_and_score(
         i_val = 100.0
     elif has_admin_grant:
         i_val = 60.0
+    elif has_lateral_move:
+        i_val = 60.0
     else:
         i_val = 0.0
 
     # Sensitivity from suspicious/relevant events in episode
-    relevant_events = [ev for _, ev in best_chain] + stage1_events + stage2_events + stage3_events
+    relevant_events = [ev for _, ev in best_chain] + stage1_events + stage2_events + stage3_events + lateral_events
     s_val = float(_max_asset_sensitivity(relevant_events or ordered))
 
     risk = round(
@@ -265,9 +337,9 @@ def build_episode_graph_and_score(
 
     has_warnings = bool(quarantined_packets)
     has_gaps = bool(open_gaps) or bool(missing_stages)
-    if len(matched_stages) == 3 and not has_warnings and not open_gaps:
+    if len(matched_stages) == len(expected_stages) and not has_warnings and not open_gaps:
         evidence_state = "complete_verified"
-    elif len(matched_stages) == 3:
+    elif len(matched_stages) == len(expected_stages):
         evidence_state = "complete_with_warnings"
     elif has_warnings or open_gaps or expired_window_detected:
         evidence_state = "partial_with_warning"
@@ -285,8 +357,8 @@ def build_episode_graph_and_score(
         "disclaimer": "Illustrative policy points in [0, 100], not calibrated attack probabilities.",
         "inputs": {
             "A": {"value": a_val, "weight": RISK_WEIGHTS["A"], "contribution": round(RISK_WEIGHTS["A"] * a_val, 2), "reason": "Anomalous login detected by IsolationForest" if has_anomalous_login else "No anomalous login"},
-            "C": {"value": c_val, "weight": RISK_WEIGHTS["C"], "contribution": round(RISK_WEIGHTS["C"] * c_val, 2), "reason": f"{len(matched_stages)}/3 ordered stages matched within {window_ms // 60000}m window"},
-            "I": {"value": i_val, "weight": RISK_WEIGHTS["I"], "contribution": round(RISK_WEIGHTS["I"] * i_val, 2), "reason": "Verified bulk_read >= 1,000 MB" if has_bulk_read else ("Verified admin grant" if has_admin_grant else "No privileged grant or bulk read")},
+            "C": {"value": c_val, "weight": RISK_WEIGHTS["C"], "contribution": round(RISK_WEIGHTS["C"] * c_val, 2), "reason": f"{len(matched_stages)}/{len(expected_stages)} ordered stages matched within {window_ms // 60000}m window"},
+            "I": {"value": i_val, "weight": RISK_WEIGHTS["I"], "contribution": round(RISK_WEIGHTS["I"] * i_val, 2), "reason": "Verified bulk_read >= 1,000 MB" if has_bulk_read else ("Verified admin grant" if has_admin_grant else ("Verified lateral movement" if has_lateral_move else "No privileged grant, lateral movement, or bulk read"))},
             "S": {"value": s_val, "weight": RISK_WEIGHTS["S"], "contribution": round(RISK_WEIGHTS["S"] * s_val, 2), "reason": f"Max seeded asset sensitivity = {int(s_val)}"},
         },
         "risk": risk,
@@ -310,7 +382,7 @@ def build_episode_graph_and_score(
 
     return {
         "should_open_case": len(matched_stages) >= 1,
-        "is_full_match": len(matched_stages) == 3,
+        "is_full_match": len(matched_stages) == len(expected_stages),
         "risk": risk,
         "severity": sev,
         "evidence_state": evidence_state,

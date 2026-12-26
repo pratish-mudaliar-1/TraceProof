@@ -31,8 +31,8 @@ TraceProof demonstrates how separate identity, endpoint, and database telemetry 
 | :--- | :--- |
 | **Post-Quantum Telemetry Signing** | Real **ML-DSA-65 (NIST FIPS 204)** signatures (`3,309` bytes) over canonical UTF-8 JSON envelopes using `cryptography`, verified against server-pinned public keys. |
 | **Replay, Conflict & Gap Tracking** | Strict per-run `event_uid` and per-source monotonic `seq` validation distinguishes duplicates, conflicting sequence reuse, missing gaps, and late arrivals. |
-| **Unsupervised ML + Rules** | `IsolationForest(random_state=42, contamination=0.02)` trained on `1,500` synthetic baseline logins (`random.Random(42)`), cleanly separated from deterministic admin-grant and bulk-read (`>= 1,000 MB`) rules. |
-| **Episode Correlation** | **NetworkX** directed graph links ordered subsequences (`anomalous_login -> admin_grant -> bulk_read`) within a `15`-minute inclusive window per `(actor, session_ref)`. |
+| **Unsupervised ML + Rules** | `IsolationForest(random_state=42, contamination=0.02)` trained on `1,500` synthetic baseline logins (`random.Random(42)`), cleanly separated from deterministic rules: admin grant, lateral movement across hosts, bulk read (`>= 1,000 MB`), cloud admin policy change, cloud storage read (`>= 1,000 MB`), and web login failure burst (`>= 10` failures). |
+| **Episode Correlation** | **NetworkX** directed graph links ordered subsequences (`anomalous_login -> admin_grant -> [lateral_move] -> bulk_read`) within a `15`-minute inclusive window per `(actor, session_ref)`. `lateral_move` joins the chain when a lateral event is present. Web and cloud rule matches fill the matching chain stages too. |
 | **Two-Person Authorization** | Server-enforced RBAC (`analyst`, `reviewer`, `auditor`), Argon2id passwords, HttpOnly SameSite cookies, CSRF tokens, `120`s real-time approval expiry, and atomic `BEGIN IMMEDIATE` execution. |
 | **Tamper-Evident Audit & Reports** | Global **SHA3-256** audit hash chain with signed **ML-DSA-65** checkpoints, plus downloadable `PDF + manifest.json + manifest.sig + evidence` ZIP bundles with offline verification. |
 | **Operations Workspace** | Single-origin React + TypeScript dark workspace (`#0B0B0D` / `#1A1A20` / `#ED1B76` / `#1FB59C`) with a **Clean Normal Baseline** default mode, an interactive **Attack Studio** window (on-demand threat injection buttons + comparison matrix), click-anywhere `@xyflow/react` attack graphs, Apache ECharts timelines, WebSocket streaming + polling fallback, and locally bundled Inter / JetBrains Mono fonts. |
@@ -49,6 +49,8 @@ flowchart LR
         ID["id-collector\n(Identity / IdP)"]
         EDR["edr-collector\n(Endpoint / EDR)"]
         DB["db-collector\n(Database Audit)"]
+        CLD["cloud-collector\n(Cloud Audit)"]
+        WEB["web-collector\n(Web App / WAF)"]
     end
 
     subgraph Gate["Ingestion & Verification Gate"]
@@ -71,7 +73,7 @@ flowchart LR
         TX["BEGIN IMMEDIATE\nAtomic Apply"]
     end
 
-    ID & EDR & DB -->|"Canonical UTF-8 JSON + 3,309B sig"| B64 --> PQC --> SEQ
+    ID & EDR & DB & CLD & WEB -->|"Canonical UTF-8 JSON + 3,309B sig"| B64 --> PQC --> SEQ
     SEQ -->|"bad_signature / duplicate /\nconflict / unknown_key"| PKT
     SEQ -->|"accepted"| PKT --> EVT --> ML --> NX
     NX -->|"Critical Match\n(No auto-action)"| AN -->|"SHA3-256 Plan\n(120s TTL)"| REV --> TX --> RES
@@ -91,7 +93,7 @@ Implemented in [backend/crypto.py](backend/crypto.py) and [backend/ingestion.py]
 
 - **Algorithm**: `MLDSA65PrivateKey` / `MLDSA65PublicKey` (NIST FIPS 204), verified on startup via a live sign/verify + PKCS#8/SPKI reload smoke test (`3,309`-byte signatures). If ML-DSA-65 is unavailable, ingestion is blocked rather than silently substituting another algorithm.
 - **Separate Key Purposes**:
-  - Event collectors: `k-id-collector-v1`, `k-edr-collector-v1`, `k-db-collector-v1` (`purpose='event'`)
+  - Event collectors: `k-id-collector-v1`, `k-edr-collector-v1`, `k-db-collector-v1`, `k-cloud-collector-v1`, `k-web-collector-v1` (`purpose='event'`)
   - Export bundles: `k-report-signer-v1` (`purpose='report'`, enforced by `report_key_purpose` trigger)
   - Audit checkpoints: `k-checkpoint-signer-v1` (`purpose='checkpoint'`, enforced by `checkpoint_key_purpose` trigger)
 - **Canonical Envelope**: Fixed schema (`schema_version`, `run_id`, `source_id`, `key_id`, `event_uid`, `seq`, `event_ms`, `actor`, `session_ref`, `host`, `asset`, `action`, `details`) serialized with sorted keys and compact UTF-8 separators (`allow_nan=False`). Duplicate JSON keys and non-integer metrics are rejected.
@@ -124,7 +126,7 @@ Implemented in [backend/ml.py](backend/ml.py) and [backend/correlation.py](backe
    $$R = 0.30 A + 0.30 C + 0.20 I + 0.20 S$$
    - $A \in \{0, 100\}$: anomalous login detected
    - $C \in \{0, 50, 100\}$: $100$ for 3-stage match in window, $50$ for 2-stage ordered match, $0$ otherwise
-   - $I \in \{0, 60, 100\}$: $100$ for verified bulk read (`>= 1,000 MB`), $60$ for admin grant alone
+   - $I \in \{0, 60, 100\}$: $100$ for verified bulk read (`>= 1,000 MB`) or cloud storage read, $60$ for admin grant or lateral movement alone
    - $S$: max seeded asset sensitivity (`DB-02 = 90`, `WS-07 = 60`, `identity = 50`)
    - **Original complete chain (`original_chain`)**: $0.30(100) + 0.30(100) + 0.20(100) + 0.20(90) = 98.0$ (`critical`, since `<25` low, `<50` medium, `<75` high, `>=75` critical).
 
@@ -193,6 +195,8 @@ Scenario presets configure simulation inputs only (labels never alter detector, 
 | 7 | `sequence_gap_late` | Omits `edr-collector` `seq=2`, emits `seq=3` (flags missing gap), then delivers `seq=2` late -> fills gap and completes correlation. |
 | 8 | `unknown_source_key` | Endpoint packet signed by unpinned external ML-DSA-65 key -> `unknown_key` quarantine. |
 | 9 | `benign_maintenance` | Signed off-hours maintenance (`CHG-2026-441`) triggering ML outlier -> analyst & reviewer dismiss as authorized without changing resources. |
+| 10 | `lateral_movement_chain` | Complete 4-stage chain: `02:03` login -> `02:06` admin on `WS-07` -> `02:09` `lateral_move` from `WS-07` to `SRV-01` -> `02:12` `1,500 MB` bulk read on `DB-02` -> risk `98` (`critical`, 4/4 stages). |
+| 11 | `cloud_web_breach` | Web login failure burst on `WEB-01` -> cloud admin IAM policy change on `CLD-01` -> `1,200 MB` cloud `storage_read` -> risk `97` (`critical`). |
 
 ---
 
@@ -210,7 +214,7 @@ TraceProof/
 │   ├── audit.py            # Append-only SHA3-256 chain + ML-DSA-65 checkpoints
 │   ├── reports.py          # ReportLab PDF + canonical manifest + offline ZIP verifier
 │   ├── simulator.py        # Anchored UTC virtual clock + run isolation + control actions
-│   ├── scenarios.py        # All 9 deterministic presets + follow-up & renewed-alert builders
+│   ├── scenarios.py        # All 11 deterministic presets + follow-up & renewed-alert builders
 │   └── cli.py              # setup, doctor, demo-info, new-run, verify-report, verify-audit
 ├── frontend/               # React 19 + TypeScript strict + Vite SPA + Vitest + Playwright
 │   ├── src/pages/          # Overview, Simulation, Incidents, Evidence, Approvals, Recovery, Audit & Reports
@@ -334,7 +338,7 @@ All checks were executed against disposable databases and generated keys; full c
 | Check | Result | Scope |
 | :--- | :--- | :--- |
 | `backend.cli doctor` | **Passed** | ML-DSA-65 (`3,309B` sig + reload), IsolationForest (`[12,2,6]` outlier, `[0,13,1]` inlier), audit chain `VALID` |
-| `pytest -v tests` | **11 passed, 0 failed** | Clean baseline + on-demand threat injection, all 9 attack presets, continuous background stream, crypto/schema rejections, DB triggers, 15m exact boundary, RBAC, 410 expiry, 409 stale, threaded approve/reject race, recovery, audit & report verification |
+| `pytest -v tests` | **12 passed, 0 failed** | Clean baseline + on-demand threat injection, all 11 attack presets, continuous background stream, ongoing feed at 1x speed, attacker probes, crypto/schema rejections, DB triggers, 15m exact boundary, RBAC, 410 expiry, 409 stale, threaded approve/reject race, recovery, audit & report verification |
 | `tsc --noEmit` & `eslint src` | **0 errors, 0 warnings** | Strict TypeScript & React hooks/linting |
 | `vitest --run` | **2 passed, 0 failed** | Time formatting (UTC/IST) & drawer rendering |
 | `playwright test` (headless & `--headed`) | **1 passed, 0 failed** | Dual-context (`analyst` + `reviewer`), rejection vs approval follow-ups, offline recovery, server restart persistence, recovery review, report download & verification, `1366×768` & `390×844` layout |

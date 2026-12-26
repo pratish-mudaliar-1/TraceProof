@@ -11,7 +11,7 @@
 - [x] `sql/schema.sql` (consolidated equivalent)
 - [x] `sql/inspect.sql` (read-only diagnostic queries)
 - [x] Private `runtime/` keys (0700/0600, PKCS8 encrypted if passphrase supplied)
-- [x] Deterministic signed fixtures and all 9 named scenario presets
+- [x] Deterministic signed fixtures and all 11 named scenario presets
 
 ## Phase 3: Backend Core
 - [x] Auth & RBAC (`analyst`, `reviewer`, `auditor`, Argon2id, HttpOnly SameSite cookies, CSRF, login throttling, origin/host checks)
@@ -37,6 +37,6 @@
 
 ## Phase 6: Verification, E2E, Docs & Packaging
 - [x] `Makefile` + cross-platform `scripts/` (`setup`, `doctor`, `demo`, `dev`, `test`, `e2e`, `build`, `verify`, `new-run`)
-- [x] Comprehensive `pytest` suite (9 passed)
+- [x] Comprehensive `pytest` suite (12 passed)
 - [x] `Vitest` unit tests (2 passed) + `Playwright` dual-context E2E tests (1 passed) + dark-theme screenshots (`1366x768` & `390x844`)
 - [x] `README.md`, `docs/ARCHITECTURE.md`, `docs/DEMO.md`, `docs/SQL.md`, `docs/TEST_RESULTS.md`
