@@ -152,6 +152,8 @@ export function OverviewPage({
               <option value="id-collector">Identity</option>
               <option value="edr-collector">Endpoint</option>
               <option value="db-collector">Database</option>
+              <option value="cloud-collector">Cloud</option>
+              <option value="web-collector">Web App</option>
             </select>
             <select
               className="select"

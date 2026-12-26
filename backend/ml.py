@@ -14,6 +14,8 @@ MODEL_SEED = 42
 TRAINING_ROWS = 1500
 CONTAMINATION = 0.02
 FEATURE_NAMES = ["recent_failures", "hour_utc", "device_count"]
+ADMIN_ROLES = {"admin", "local_admin", "domain_admin", "privileged_admin"}
+WEB_BRUTEFORCE_FAILED_ATTEMPTS = 10
 TRAINING_RANGES = {
     "recent_failures": {"min": 0, "max": 2, "distribution": "[0,0,0,1,2]"},
     "hour_utc": {"min": 8, "max": 19, "distribution": "uniform_int(8,19)"},
@@ -163,7 +165,7 @@ def evaluate_event_findings(
 
     if source_id == "edr-collector" and action == "role_change":
         granted_role = str(details.get("granted_role", ""))
-        is_admin_grant = granted_role.lower() in {"admin", "local_admin", "domain_admin", "privileged_admin"}
+        is_admin_grant = granted_role.lower() in ADMIN_ROLES
         findings.append(
             {
                 "detector": "rule_admin_grant",
@@ -205,6 +207,106 @@ def evaluate_event_findings(
                         f"Rule matched: bulk_read of {volume_mb} MB from {event_row['asset']} >= threshold {bulk_read_mb_threshold} MB."
                         if is_bulk
                         else f"Database bulk_read of {volume_mb} MB below threshold {bulk_read_mb_threshold} MB."
+                    ),
+                },
+            }
+        )
+
+    if source_id == "edr-collector" and action == "lateral_move":
+        source_host = str(details.get("source_host", ""))
+        target_host = str(details.get("target_host", ""))
+        is_lateral = bool(source_host and target_host and source_host != target_host)
+        findings.append(
+            {
+                "detector": "rule_lateral_movement",
+                "version": "rule-v1.0",
+                "score": 1.0 if is_lateral else 0.0,
+                "is_anomalous": is_lateral,
+                "reason": {
+                    "kind": "deterministic_rule",
+                    "rule": "lateral_move_across_hosts",
+                    "matched": is_lateral,
+                    "source_host": source_host,
+                    "target_host": target_host,
+                    "host": event_row["host"],
+                    "summary": (
+                        f"Rule matched: lateral_move from '{source_host}' to '{target_host}' on {event_row['host']}."
+                        if is_lateral
+                        else "Endpoint lateral_move event did not show a move to a different host."
+                    ),
+                },
+            }
+        )
+
+    if source_id == "cloud-collector" and action == "iam_policy_change":
+        granted_role = str(details.get("granted_role", ""))
+        is_cloud_admin_grant = granted_role.lower() in ADMIN_ROLES
+        findings.append(
+            {
+                "detector": "rule_cloud_admin_grant",
+                "version": "rule-v1.0",
+                "score": 1.0 if is_cloud_admin_grant else 0.0,
+                "is_anomalous": is_cloud_admin_grant,
+                "reason": {
+                    "kind": "deterministic_rule",
+                    "rule": "cloud_admin_policy_change",
+                    "matched": is_cloud_admin_grant,
+                    "granted_role": granted_role,
+                    "asset": event_row["asset"],
+                    "summary": (
+                        f"Rule matched: cloud iam_policy_change granted '{granted_role}' on {event_row['asset']}."
+                        if is_cloud_admin_grant
+                        else f"Cloud iam_policy_change granted non-admin role '{granted_role}'."
+                    ),
+                },
+            }
+        )
+
+    if source_id == "cloud-collector" and action == "storage_read":
+        volume_mb = int(details.get("volume_mb", 0))
+        is_cloud_bulk = volume_mb >= bulk_read_mb_threshold
+        findings.append(
+            {
+                "detector": "rule_cloud_bulk_read",
+                "version": "rule-v1.0",
+                "score": float(volume_mb),
+                "is_anomalous": is_cloud_bulk,
+                "reason": {
+                    "kind": "deterministic_rule",
+                    "rule": "cloud_storage_read_threshold",
+                    "matched": is_cloud_bulk,
+                    "volume_mb": volume_mb,
+                    "threshold_mb": bulk_read_mb_threshold,
+                    "asset": event_row["asset"],
+                    "summary": (
+                        f"Rule matched: cloud storage_read of {volume_mb} MB from {event_row['asset']} >= threshold {bulk_read_mb_threshold} MB."
+                        if is_cloud_bulk
+                        else f"Cloud storage_read of {volume_mb} MB below threshold {bulk_read_mb_threshold} MB."
+                    ),
+                },
+            }
+        )
+
+    if source_id == "web-collector" and action == "login_attempt":
+        failed_attempts = int(details.get("failed_attempts", 0))
+        is_bruteforce = failed_attempts >= WEB_BRUTEFORCE_FAILED_ATTEMPTS
+        findings.append(
+            {
+                "detector": "rule_web_bruteforce",
+                "version": "rule-v1.0",
+                "score": float(failed_attempts),
+                "is_anomalous": is_bruteforce,
+                "reason": {
+                    "kind": "deterministic_rule",
+                    "rule": "web_login_failure_burst",
+                    "matched": is_bruteforce,
+                    "failed_attempts": failed_attempts,
+                    "threshold": WEB_BRUTEFORCE_FAILED_ATTEMPTS,
+                    "asset": event_row["asset"],
+                    "summary": (
+                        f"Rule matched: web login_attempt had {failed_attempts} failed attempts >= threshold {WEB_BRUTEFORCE_FAILED_ATTEMPTS} on {event_row['asset']}."
+                        if is_bruteforce
+                        else f"Web login_attempt had {failed_attempts} failed attempts below threshold {WEB_BRUTEFORCE_FAILED_ATTEMPTS}."
                     ),
                 },
             }

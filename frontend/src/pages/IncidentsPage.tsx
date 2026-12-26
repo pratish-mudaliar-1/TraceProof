@@ -207,7 +207,7 @@ export function IncidentsPage({
               <strong>Recommendation:</strong>{" "}
               {inc.factors.missing_stages.length > 0 || inc.factors.quarantined_warning_count > 0
                 ? "Partial or tampered evidence present. Inspect Evidence & Quarantine ledger and retrieve archive copies before taking destructive action."
-                : "All 3 stages verified with ML-DSA-65 within 15 minutes. Propose scoped containment (Revoke S501, Isolate WS-07) for reviewer sign-off."}
+                : "All detected stages verified with ML-DSA-65 within 15 minutes. Propose scoped containment (Revoke S501, Isolate WS-07) for reviewer sign-off."}
             </div>
           </div>
         </section>

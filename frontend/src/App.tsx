@@ -148,6 +148,7 @@ export function App() {
     if (!user || !activeRunId) return;
     let ws: WebSocket | null = null;
     let closed = false;
+    let refreshTimer: number | null = null;
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const cursor = cursorRef.current;
 
@@ -157,7 +158,13 @@ export function App() {
         if (!closed) setConnState("ws");
       };
       ws.onmessage = () => {
-        if (!closed) void refreshRef.current(activeRunId);
+        if (closed || refreshTimer !== null) return;
+        // The stream can replay many outbox rows at once (for example after a reconnect).
+        // Coalesce them into one workspace refresh so we do not flood the API.
+        refreshTimer = window.setTimeout(() => {
+          refreshTimer = null;
+          if (!closed) void refreshRef.current(activeRunId);
+        }, 250);
       };
       ws.onerror = () => {
         if (!closed) setConnState("polling");
@@ -176,6 +183,7 @@ export function App() {
     return () => {
       closed = true;
       window.clearInterval(pollTimer);
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       if (ws && ws.readyState <= 1) ws.close();
     };
   }, [user, activeRunId]);
